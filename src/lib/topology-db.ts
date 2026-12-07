@@ -1,0 +1,493 @@
+import { asc, eq, or } from "drizzle-orm";
+import { db } from "@/db";
+import {
+  cables,
+  cableStrands,
+  connections,
+  equipment,
+  equipmentPorts,
+  sites,
+  spliceBoxes,
+  splices,
+} from "@/db/schema";
+import {
+  ExistingConnectionRef,
+  ExistingSpliceRef,
+  isIntraSiteCable,
+  StrandWithCable,
+  TopologyGraph,
+} from "./topology-rules";
+
+export async function loadValidationContext(): Promise<{
+  strandsById: Map<number, StrandWithCable>;
+  splices: ExistingSpliceRef[];
+  connections: ExistingConnectionRef[];
+  portsById: Map<number, { id: number; siteId: number; label: string }>;
+}> {
+  const [allCables, allStrands, allBoxes, allSplices, allConns, allEq, allPorts] =
+    await Promise.all([
+      db.select().from(cables),
+      db.select().from(cableStrands),
+      db.select().from(spliceBoxes),
+      db.select().from(splices),
+      db.select().from(connections),
+      db.select().from(equipment),
+      db.select().from(equipmentPorts),
+    ]);
+
+  const cableMap = new Map(allCables.map((c) => [c.id, c]));
+  const boxMap = new Map(allBoxes.map((b) => [b.id, b]));
+  const eqMap = new Map(allEq.map((e) => [e.id, e]));
+
+  const strandsById = new Map<number, StrandWithCable>();
+  for (const s of allStrands) {
+    const c = cableMap.get(s.cableId);
+    if (!c) continue;
+    strandsById.set(s.id, {
+      id: s.id,
+      cableId: c.id,
+      cableName: c.name,
+      label: s.label,
+      colorHex: s.colorHex,
+      siteAId: c.siteAId,
+      siteBId: c.siteBId,
+    });
+  }
+
+  const spliceRefs: ExistingSpliceRef[] = [];
+  for (const sp of allSplices) {
+    const box = boxMap.get(sp.spliceBoxId);
+    if (!box) continue;
+    spliceRefs.push({
+      id: sp.id,
+      spliceBoxId: sp.spliceBoxId,
+      siteId: box.siteId,
+      strandAId: sp.strandAId,
+      strandBId: sp.strandBId,
+    });
+  }
+
+  const connRefs: ExistingConnectionRef[] = allConns.map((c) => ({
+    id: c.id,
+    siteId: c.siteId,
+    portAId: c.portAId,
+    kind: c.kind,
+    strandId: c.strandId,
+    portBId: c.portBId,
+    externalText: c.externalText,
+  }));
+
+  const portsById = new Map<number, { id: number; siteId: number; label: string }>();
+  for (const p of allPorts) {
+    const eqRow = eqMap.get(p.equipmentId);
+    if (!eqRow) continue;
+    portsById.set(p.id, {
+      id: p.id,
+      siteId: eqRow.siteId,
+      label: `${eqRow.name} : ${p.name}`,
+    });
+  }
+
+  return { strandsById, splices: spliceRefs, connections: connRefs, portsById };
+}
+
+export async function loadTopologyGraph(): Promise<TopologyGraph> {
+  const [
+    allSites,
+    allCables,
+    allStrands,
+    allBoxes,
+    allSplices,
+    allEq,
+    allPorts,
+    allConns,
+  ] = await Promise.all([
+    db.select().from(sites),
+    db.select().from(cables),
+    db.select().from(cableStrands),
+    db.select().from(spliceBoxes),
+    db.select().from(splices),
+    db.select().from(equipment),
+    db.select().from(equipmentPorts),
+    db.select().from(connections),
+  ]);
+
+  return {
+    sites: new Map(allSites.map((s) => [s.id, { id: s.id, name: s.name }])),
+    cables: new Map(
+      allCables.map((c) => [
+        c.id,
+        {
+          id: c.id,
+          name: c.name,
+          category: c.category,
+          siteAId: c.siteAId,
+          siteBId: c.siteBId,
+        },
+      ])
+    ),
+    strands: new Map(
+      allStrands.map((s) => [
+        s.id,
+        {
+          id: s.id,
+          cableId: s.cableId,
+          label: s.label,
+          colorHex: s.colorHex,
+        },
+      ])
+    ),
+    spliceBoxes: new Map(
+      allBoxes.map((b) => [b.id, { id: b.id, siteId: b.siteId, name: b.name }])
+    ),
+    splices: allSplices.map((sp) => ({
+      id: sp.id,
+      spliceBoxId: sp.spliceBoxId,
+      strandAId: sp.strandAId,
+      strandBId: sp.strandBId,
+      tray: sp.tray,
+    })),
+    equipment: new Map(
+      allEq.map((e) => [
+        e.id,
+        { id: e.id, siteId: e.siteId, name: e.name, type: e.type },
+      ])
+    ),
+    ports: new Map(
+      allPorts.map((p) => [
+        p.id,
+        {
+          id: p.id,
+          equipmentId: p.equipmentId,
+          name: p.name,
+          portType: p.portType,
+        },
+      ])
+    ),
+    connections: allConns.map((c) => ({
+      id: c.id,
+      siteId: c.siteId,
+      portAId: c.portAId,
+      kind: c.kind,
+      strandId: c.strandId,
+      portBId: c.portBId,
+      externalText: c.externalText,
+      label: c.label,
+    })),
+  };
+}
+
+export async function loadNetworkOverview() {
+  const [allSites, allCables, allStrands, allBoxes, allEq, allConns] =
+    await Promise.all([
+      db.select().from(sites).orderBy(asc(sites.name)),
+      db.select().from(cables).orderBy(asc(cables.name)),
+      db.select().from(cableStrands),
+      db.select().from(spliceBoxes),
+      db.select().from(equipment),
+      db.select().from(connections),
+    ]);
+
+  const strandCountByCable = new Map<number, number>();
+  for (const s of allStrands) {
+    strandCountByCable.set(
+      s.cableId,
+      (strandCountByCable.get(s.cableId) ?? 0) + 1
+    );
+  }
+
+  const siteSummaries = allSites.map((site) => {
+    const siteCables = allCables.filter(
+      (c) => c.siteAId === site.id || c.siteBId === site.id
+    );
+    const interSiteCables = siteCables.filter((c) => !isIntraSiteCable(c));
+    return {
+      ...site,
+      cableCount: interSiteCables.length,
+      pigtailCount: siteCables.length - interSiteCables.length,
+      spliceBoxCount: allBoxes.filter((b) => b.siteId === site.id).length,
+      equipmentCount: allEq.filter((e) => e.siteId === site.id).length,
+      connectionCount: allConns.filter((c) => c.siteId === site.id).length,
+    };
+  });
+
+  return {
+    sites: siteSummaries,
+    cables: allCables.map((c) => ({
+      ...c,
+      strandCount: strandCountByCable.get(c.id) ?? 0,
+      isIntraSite: isIntraSiteCable(c),
+    })),
+  };
+}
+
+export async function loadSiteDetail(siteId: number) {
+  const [siteRow] = await db
+    .select()
+    .from(sites)
+    .where(eq(sites.id, siteId))
+    .limit(1);
+  if (!siteRow) return null;
+
+  const [
+    allSites,
+    siteCables,
+    allStrands,
+    siteBoxes,
+    allSplices,
+    siteEq,
+    allPorts,
+    allConns,
+  ] = await Promise.all([
+    db.select().from(sites).orderBy(asc(sites.name)),
+    db
+      .select()
+      .from(cables)
+      .where(or(eq(cables.siteAId, siteId), eq(cables.siteBId, siteId)))
+      .orderBy(asc(cables.name)),
+    db.select().from(cableStrands).orderBy(asc(cableStrands.sortOrder), asc(cableStrands.id)),
+    db
+      .select()
+      .from(spliceBoxes)
+      .where(eq(spliceBoxes.siteId, siteId))
+      .orderBy(asc(spliceBoxes.name)),
+    db.select().from(splices).orderBy(asc(splices.id)),
+    db
+      .select()
+      .from(equipment)
+      .where(eq(equipment.siteId, siteId))
+      .orderBy(asc(equipment.name)),
+    db
+      .select()
+      .from(equipmentPorts)
+      .orderBy(asc(equipmentPorts.sortOrder), asc(equipmentPorts.id)),
+    db.select().from(connections).orderBy(asc(connections.id)),
+  ]);
+
+  const siteMap = new Map(allSites.map((s) => [s.id, s]));
+  const cableMap = new Map(siteCables.map((c) => [c.id, c]));
+  const strandMap = new Map(allStrands.map((s) => [s.id, s]));
+  const boxMap = new Map(siteBoxes.map((b) => [b.id, b]));
+  const eqMap = new Map(siteEq.map((e) => [e.id, e]));
+  const portMap = new Map(allPorts.map((p) => [p.id, p]));
+
+  // All splices that occur at THIS site
+  const siteSplices = allSplices.filter((sp) => boxMap.has(sp.spliceBoxId));
+  // All connections at THIS site
+  const siteConns = allConns.filter((c) => c.siteId === siteId);
+
+  // Need cable info for all cables referenced by strands in splices (all belong to siteCables)
+  const describeStrandHere = (strandId: number) => {
+    const terminations: Array<{
+      kind: "splice" | "port";
+      label: string;
+      refId: number;
+    }> = [];
+
+    for (const sp of siteSplices) {
+      if (sp.strandAId === strandId || sp.strandBId === strandId) {
+        const box = boxMap.get(sp.spliceBoxId)!;
+        const otherId = sp.strandAId === strandId ? sp.strandBId : sp.strandAId;
+        const otherStrand = strandMap.get(otherId);
+        const otherCable = otherStrand ? cableMap.get(otherStrand.cableId) : null;
+        terminations.push({
+          kind: "splice",
+          label: `${box.name}: ${otherCable?.name ?? "?"}-${otherStrand?.label ?? "?"}`,
+          refId: sp.id,
+        });
+      }
+    }
+
+    for (const conn of siteConns) {
+      if (conn.kind === "strand" && conn.strandId === strandId) {
+        const port = portMap.get(conn.portAId);
+        const eqRow = port ? eqMap.get(port.equipmentId) : null;
+        terminations.push({
+          kind: "port",
+          label: `${eqRow?.name ?? "?"} : ${port?.name ?? "?"}`,
+          refId: conn.id,
+        });
+      }
+    }
+
+    return terminations;
+  };
+
+  const cablesDetailed = siteCables.map((c) => {
+    const intra = isIntraSiteCable(c);
+    const remoteSiteId = intra
+      ? null
+      : c.siteAId === siteId
+      ? c.siteBId
+      : c.siteAId;
+    const remoteSite = remoteSiteId ? siteMap.get(remoteSiteId) ?? null : null;
+    const strands = allStrands
+      .filter((s) => s.cableId === c.id)
+      .map((s) => {
+        const terminationsHere = describeStrandHere(s.id);
+        const maxHere = intra ? 2 : 1;
+        return {
+          ...s,
+          terminationsHere,
+          availableHere: terminationsHere.length < maxHere,
+        };
+      });
+
+    return {
+      ...c,
+      isIntraSite: intra,
+      remoteSite: remoteSite
+        ? { id: remoteSite.id, name: remoteSite.name }
+        : null,
+      strands,
+    };
+  });
+
+  const spliceBoxesDetailed = siteBoxes.map((box) => {
+    const boxSplices = siteSplices
+      .filter((sp) => sp.spliceBoxId === box.id)
+      .map((sp) => {
+        const sA = strandMap.get(sp.strandAId);
+        const sB = strandMap.get(sp.strandBId);
+        const cA = sA ? cableMap.get(sA.cableId) : null;
+        const cB = sB ? cableMap.get(sB.cableId) : null;
+        const colorMismatch =
+          sA &&
+          sB &&
+          cA?.category === "fiber" &&
+          cB?.category === "fiber" &&
+          sA.label.toLowerCase() !== sB.label.toLowerCase();
+
+        return {
+          ...sp,
+          colorMismatch: Boolean(colorMismatch),
+          strandA: sA
+            ? {
+                id: sA.id,
+                label: sA.label,
+                colorHex: sA.colorHex,
+                cableId: sA.cableId,
+                cableName: cA?.name ?? "?",
+                cableCategory: cA?.category ?? "fiber",
+              }
+            : null,
+          strandB: sB
+            ? {
+                id: sB.id,
+                label: sB.label,
+                colorHex: sB.colorHex,
+                cableId: sB.cableId,
+                cableName: cB?.name ?? "?",
+                cableCategory: cB?.category ?? "fiber",
+              }
+            : null,
+        };
+      });
+
+    return {
+      ...box,
+      splices: boxSplices,
+    };
+  });
+
+  const equipmentDetailed = siteEq.map((eqRow) => {
+    const ports = allPorts
+      .filter((p) => p.equipmentId === eqRow.id)
+      .map((p) => {
+        const conn = siteConns.find(
+          (c) => c.portAId === p.id || (c.kind === "port" && c.portBId === p.id)
+        );
+
+        let connectionDetail: null | {
+          id: number;
+          kind: "strand" | "port" | "external";
+          label: string | null;
+          summary: string;
+          strand?: {
+            id: number;
+            label: string;
+            colorHex: string;
+            cableId: number;
+            cableName: string;
+          };
+          peerPort?: {
+            id: number;
+            name: string;
+            equipmentId: number;
+            equipmentName: string;
+          };
+          externalText?: string;
+        } = null;
+
+        if (conn) {
+          if (conn.kind === "strand" && conn.strandId) {
+            const s = strandMap.get(conn.strandId);
+            const c = s ? cableMap.get(s.cableId) : null;
+            connectionDetail = {
+              id: conn.id,
+              kind: "strand",
+              label: conn.label,
+              summary: c
+                ? c.category === "pigtail" && c.name === s?.label
+                  ? c.name
+                  : `${c.name} - ${s?.label ?? "?"}`
+                : "Strand",
+              strand: s
+                ? {
+                    id: s.id,
+                    label: s.label,
+                    colorHex: s.colorHex,
+                    cableId: s.cableId,
+                    cableName: c?.name ?? "?",
+                  }
+                : undefined,
+            };
+          } else if (conn.kind === "port" && conn.portBId) {
+            const peerId = conn.portAId === p.id ? conn.portBId : conn.portAId;
+            const peerPort = portMap.get(peerId);
+            const peerEq = peerPort ? eqMap.get(peerPort.equipmentId) : null;
+            connectionDetail = {
+              id: conn.id,
+              kind: "port",
+              label: conn.label,
+              summary: `${peerEq?.name ?? "?"} : ${peerPort?.name ?? "?"}`,
+              peerPort: peerPort
+                ? {
+                    id: peerPort.id,
+                    name: peerPort.name,
+                    equipmentId: peerPort.equipmentId,
+                    equipmentName: peerEq?.name ?? "?",
+                  }
+                : undefined,
+            };
+          } else if (conn.kind === "external") {
+            connectionDetail = {
+              id: conn.id,
+              kind: "external",
+              label: conn.label,
+              summary: conn.externalText ?? "External device",
+              externalText: conn.externalText ?? "",
+            };
+          }
+        }
+
+        return {
+          ...p,
+          connection: connectionDetail,
+        };
+      });
+
+    return {
+      ...eqRow,
+      ports,
+    };
+  });
+
+  return {
+    site: siteRow,
+    allSites: allSites.map((s) => ({ id: s.id, name: s.name })),
+    cables: cablesDetailed,
+    spliceBoxes: spliceBoxesDetailed,
+    equipment: equipmentDetailed,
+  };
+}
