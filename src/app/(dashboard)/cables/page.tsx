@@ -6,7 +6,18 @@ import { CablesClient } from "@/components/CablesClient";
 
 export const dynamic = "force-dynamic";
 
-export default async function CablesPage() {
+export default async function CablesPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ cable?: string }>;
+}) {
+  const sp = await searchParams;
+  const parsedCable = sp.cable ? Number(sp.cable) : null;
+  const initialHighlightCableId =
+    parsedCable && Number.isInteger(parsedCable) && parsedCable > 0
+      ? parsedCable
+      : null;
+
   const [allClusters, allSites, allCables, allStrands, allSplices] =
     await Promise.all([
       db.select().from(clusters).orderBy(asc(clusters.name)),
@@ -54,6 +65,7 @@ export default async function CablesPage() {
         clusterId: s.clusterId,
         clusterName: clusterMap.get(s.clusterId) ?? "Unassigned",
       }))}
+      initialHighlightCableId={initialHighlightCableId}
     />
   );
 }

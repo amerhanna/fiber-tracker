@@ -1,11 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Pencil, Plus, Trash2 } from "lucide-react";
+import { Cpu, Pencil, Plus, Route, Search, Trash2 } from "lucide-react";
 import { equipmentTypes, portTypes } from "@/db/schema";
 import { formatEquipmentType, formatPortType } from "@/lib/colors";
+import type { PortConnectionDetail } from "@/lib/topology-db";
 import type { EquipmentTemplateRow } from "./DeviceTypesClient";
 import { ModalDialog } from "./ModalDialog";
 import {
@@ -15,6 +16,16 @@ import {
   portDefsToGroups,
   PortGroupRow,
 } from "./PortBuilder";
+import { PORT_COLOR_PRESETS, PortIcon } from "./PortIcon";
+import { TraceModal } from "./TraceModal";
+
+interface EquipmentPortRow {
+  id: number;
+  name: string;
+  portType: string;
+  colorHex: string | null;
+  connection: PortConnectionDetail | null;
+}
 
 interface EquipmentRow {
   id: number;
@@ -24,20 +35,29 @@ interface EquipmentRow {
   type: string;
   model: string | null;
   notes?: string | null;
-  ports: Array<{ id: number; name: string; portType: string }>;
+  ports: EquipmentPortRow[];
 }
 
 export function EquipmentClient({
   initialEquipment,
   sites,
   templates,
+  initialHighlightEqId = null,
 }: {
   initialEquipment: EquipmentRow[];
   sites: Array<{ id: number; name: string }>;
   templates: EquipmentTemplateRow[];
+  initialHighlightEqId?: number | null;
 }) {
   const router = useRouter();
   const [items, setItems] = useState(initialEquipment);
+  const [query, setQuery] = useState("");
+  const [traceTarget, setTraceTarget] = useState<{
+    type: "port";
+    id: number;
+    label: string;
+  } | null>(null);
+
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<EquipmentRow | null>(null);
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>("");
@@ -52,8 +72,15 @@ export function EquipmentClient({
   const [addPortName, setAddPortName] = useState("");
   const [addPortType, setAddPortType] =
     useState<(typeof portTypes)[number]>("ethernet");
+  const [addPortColorHex, setAddPortColorHex] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!initialHighlightEqId) return;
+    const el = document.getElementById(`equipment-card-${initialHighlightEqId}`);
+    if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [initialHighlightEqId]);
 
   async function refresh(keepEditingId?: number) {
     const res = await fetch("/api/equipment");
@@ -101,6 +128,7 @@ export function EquipmentClient({
     setNotes(eq.notes ?? "");
     setAddPortName("");
     setAddPortType("ethernet");
+    setAddPortColorHex("");
     setError(null);
     setModalOpen(true);
   }
@@ -161,13 +189,28 @@ export function EquipmentClient({
   async function handleAddPortToEditing() {
     if (!editing || !addPortName.trim()) return;
     setError(null);
+    const cleanColor = addPortColorHex || null;
     const portsToCreate =
       addPortType === "fiber_pair"
         ? [
-            { name: `${addPortName.trim()} (RX)`, portType: "direct_fiber" },
-            { name: `${addPortName.trim()} (TX)`, portType: "direct_fiber" },
+            {
+              name: `${addPortName.trim()} (RX)`,
+              portType: "direct_fiber",
+              colorHex: cleanColor,
+            },
+            {
+              name: `${addPortName.trim()} (TX)`,
+              portType: "direct_fiber",
+              colorHex: cleanColor,
+            },
           ]
-        : [{ name: addPortName.trim(), portType: addPortType }];
+        : [
+            {
+              name: addPortName.trim(),
+              portType: addPortType,
+              colorHex: cleanColor,
+            },
+          ];
 
     const res = await fetch(`/api/equipment/${editing.id}/ports`, {
       method: "POST",
@@ -185,7 +228,7 @@ export function EquipmentClient({
 
   async function handleUpdatePort(
     portId: number,
-    patch: { name?: string; portType?: string }
+    patch: { name?: string; portType?: string; colorHex?: string | null }
   ) {
     if (!editing) return;
     setError(null);
@@ -214,6 +257,21 @@ export function EquipmentClient({
     if (res.ok) await refresh();
   }
 
+  const filteredItems = items.filter((eq) => {
+    const q = query.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      eq.name.toLowerCase().includes(q) ||
+      eq.siteName.toLowerCase().includes(q) ||
+      (eq.model ?? "").toLowerCase().includes(q) ||
+      eq.ports.some(
+        (p) =>
+          p.name.toLowerCase().includes(q) ||
+          (p.connection?.summary ?? "").toLowerCase().includes(q)
+      )
+    );
+  });
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -222,7 +280,7 @@ export function EquipmentClient({
             Equipment &amp; Ports
           </h1>
           <p className="mt-1 text-sm text-slate-500">
-            All switches, media converters, routers, OLTs, and consumer devices across sites.
+            Visual port faceplates across sites. Click any connected port to trace its end-to-end path.
           </p>
         </div>
         <button
@@ -234,67 +292,64 @@ export function EquipmentClient({
         </button>
       </div>
 
-      <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-xs">
-        <table className="w-full text-left text-sm">
-          <caption className="sr-only">Network equipment inventory</caption>
-          <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase text-slate-500">
-            <tr>
-              <th scope="col" className="px-4 py-3 font-semibold">
-                Name
-              </th>
-              <th scope="col" className="px-4 py-3 font-semibold">
-                Site
-              </th>
-              <th scope="col" className="px-4 py-3 font-semibold">
-                Type
-              </th>
-              <th scope="col" className="px-4 py-3 font-semibold">
-                Ports
-              </th>
-              <th scope="col" className="px-4 py-3 text-right font-semibold">
-                Actions
-              </th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100">
-            {items.map((eq) => (
-              <tr key={eq.id}>
-                <th scope="row" className="px-4 py-3 font-mono font-bold text-slate-900">
-                  {eq.name}
-                  {eq.model ? (
-                    <div className="text-[11px] font-sans font-normal text-slate-500">
-                      {eq.model}
-                    </div>
-                  ) : null}
-                </th>
-                <td className="px-4 py-3 text-xs">
-                  <Link
-                    href={`/sites/${eq.siteId}`}
-                    className="font-medium text-blue-600 hover:underline"
-                  >
-                    {eq.siteName}
-                  </Link>
-                </td>
-                <td className="px-4 py-3 text-xs uppercase text-slate-600">
-                  {formatEquipmentType(eq.type)}
-                </td>
-                <td className="px-4 py-3">
-                  <div className="flex flex-wrap gap-1">
-                    {eq.ports.map((p) => (
-                      <span
-                        key={p.id}
-                        className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[11px] text-slate-700"
-                      >
-                        {p.name}{" "}
-                        <span className="text-slate-400">
-                          ({formatPortType(p.portType)})
-                        </span>
-                      </span>
-                    ))}
+      <div className="flex items-center justify-between gap-3">
+        <div className="relative w-full max-w-sm">
+          <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+          <label htmlFor="eq-search" className="sr-only">
+            Filter equipment
+          </label>
+          <input
+            id="eq-search"
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Filter by equipment, site, port, or cable..."
+            className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm"
+          />
+        </div>
+        <span className="text-xs text-slate-500">
+          {filteredItems.length} device{filteredItems.length === 1 ? "" : "s"}
+        </span>
+      </div>
+
+      {filteredItems.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-slate-300 bg-white p-10 text-center text-sm text-slate-500">
+          No equipment matches your filter.
+        </div>
+      ) : (
+        <div className="space-y-4">
+          {filteredItems.map((eq) => {
+            const isHighlighted = initialHighlightEqId === eq.id;
+            return (
+              <div
+                key={eq.id}
+                id={`equipment-card-${eq.id}`}
+                className={`rounded-xl border bg-white p-4 shadow-xs transition ${
+                  isHighlighted
+                    ? "border-blue-500 ring-2 ring-blue-300"
+                    : "border-slate-200"
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Cpu className="h-4 w-4 text-blue-600" />
+                    <span className="font-mono text-sm font-bold text-slate-900">
+                      {eq.name}
+                    </span>
+                    <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-medium uppercase text-slate-600">
+                      {formatEquipmentType(eq.type)}
+                    </span>
+                    {eq.model ? (
+                      <span className="text-xs text-slate-500">({eq.model})</span>
+                    ) : null}
+                    <Link
+                      href={`/sites/${eq.siteId}`}
+                      className="rounded-md bg-blue-50 px-2 py-0.5 text-xs font-semibold text-blue-700 hover:bg-blue-100"
+                    >
+                      @ {eq.siteName}
+                    </Link>
                   </div>
-                </td>
-                <td className="px-4 py-3 text-right">
-                  <div className="inline-flex items-center gap-1">
+                  <div className="flex items-center gap-1">
                     <button
                       type="button"
                       onClick={() => openEdit(eq)}
@@ -312,12 +367,78 @@ export function EquipmentClient({
                       <Trash2 className="h-4 w-4" />
                     </button>
                   </div>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+                </div>
+
+                {/* Visual Faceplate Port Strip */}
+                <div className="mt-3 flex flex-wrap gap-3">
+                  {eq.ports.map((p) => {
+                    const conn = p.connection;
+                    const isConnected = Boolean(conn);
+                    const dotColor =
+                      conn?.strand?.splicedToColorHex ?? conn?.strand?.colorHex;
+                    const tileContent = (
+                      <>
+                        <PortIcon
+                          portType={p.portType}
+                          colorHex={p.colorHex}
+                          connected={isConnected}
+                        />
+                        <span className="font-mono text-xs font-bold text-slate-900">
+                          {p.name}
+                        </span>
+                        {conn ? (
+                          <span className="inline-flex max-w-[180px] items-center gap-1 text-[11px] font-medium text-emerald-700">
+                            {dotColor ? (
+                              <span
+                                className="h-2.5 w-2.5 shrink-0 rounded-full border border-slate-400"
+                                style={{ backgroundColor: dotColor }}
+                              />
+                            ) : (
+                              <Route className="h-3 w-3 shrink-0 text-blue-600" />
+                            )}
+                            <span className="truncate">{conn.summary}</span>
+                          </span>
+                        ) : (
+                          <span className="text-[11px] text-slate-400">
+                            Free
+                          </span>
+                        )}
+                      </>
+                    );
+
+                    return isConnected ? (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() =>
+                          setTraceTarget({
+                            type: "port",
+                            id: p.id,
+                            label: `${eq.name} : ${p.name}`,
+                          })
+                        }
+                        title={`Click to trace ${eq.name} : ${p.name}`}
+                        className="flex min-w-[116px] flex-col items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-center transition hover:border-blue-400 hover:bg-blue-50/70 hover:shadow-2xs cursor-pointer"
+                      >
+                        {tileContent}
+                      </button>
+                    ) : (
+                      <div
+                        key={p.id}
+                        className="flex min-w-[116px] flex-col items-center gap-1 rounded-lg border border-dashed border-slate-200 bg-white px-3 py-2.5 text-center"
+                      >
+                        {tileContent}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      <TraceModal target={traceTarget} onClose={() => setTraceTarget(null)} />
 
       <ModalDialog
         open={modalOpen}
@@ -454,12 +575,18 @@ export function EquipmentClient({
               <div className="text-xs font-semibold text-slate-800">
                 Existing Ports ({editing.ports.length})
               </div>
-              <div className="max-h-48 overflow-y-auto space-y-1.5">
+              <div className="max-h-56 overflow-y-auto space-y-1.5">
                 {editing.ports.map((p) => (
                   <div
                     key={p.id}
-                    className="flex items-center gap-2 rounded border border-slate-200 bg-white px-2 py-1.5"
+                    className="flex flex-wrap items-center gap-2 rounded border border-slate-200 bg-white px-2 py-1.5"
                   >
+                    <PortIcon
+                      portType={p.portType}
+                      colorHex={p.colorHex}
+                      connected={Boolean(p.connection)}
+                      size="sm"
+                    />
                     <input
                       aria-label={`Port name ${p.name}`}
                       defaultValue={p.name}
@@ -469,7 +596,7 @@ export function EquipmentClient({
                           handleUpdatePort(p.id, { name: val });
                         }
                       }}
-                      className="flex-1 rounded border border-slate-200 px-2 py-1 font-mono text-xs"
+                      className="min-w-[80px] flex-1 rounded border border-slate-200 px-2 py-1 font-mono text-xs"
                     />
                     <select
                       aria-label={`Port type for ${p.name}`}
@@ -485,6 +612,22 @@ export function EquipmentClient({
                         </option>
                       ))}
                     </select>
+                    <select
+                      aria-label={`Port color for ${p.name}`}
+                      value={p.colorHex ?? ""}
+                      onChange={(e) =>
+                        handleUpdatePort(p.id, {
+                          colorHex: e.target.value || null,
+                        })
+                      }
+                      className="rounded border border-slate-200 px-2 py-1 text-xs"
+                    >
+                      {PORT_COLOR_PRESETS.map((c) => (
+                        <option key={c.label} value={c.hex}>
+                          {c.hex ? c.label : "Default color"}
+                        </option>
+                      ))}
+                    </select>
                     <button
                       type="button"
                       onClick={() => handleDeletePort(p.id)}
@@ -496,13 +639,13 @@ export function EquipmentClient({
                   </div>
                 ))}
               </div>
-              <div className="flex gap-2 pt-1 border-t border-slate-200">
+              <div className="flex flex-wrap gap-2 pt-1 border-t border-slate-200">
                 <input
                   type="text"
                   value={addPortName}
                   onChange={(e) => setAddPortName(e.target.value)}
                   placeholder="Add port (e.g. wan, sfp1)"
-                  className="flex-1 rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                  className="min-w-[120px] flex-1 rounded border border-slate-300 bg-white px-2 py-1 text-xs"
                 />
                 <select
                   value={addPortType}
@@ -514,6 +657,18 @@ export function EquipmentClient({
                   {portTypes.map((pt) => (
                     <option key={pt} value={pt}>
                       {formatPortType(pt)}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  aria-label="New port color"
+                  value={addPortColorHex}
+                  onChange={(e) => setAddPortColorHex(e.target.value)}
+                  className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                >
+                  {PORT_COLOR_PRESETS.map((c) => (
+                    <option key={c.label} value={c.hex}>
+                      {c.hex ? c.label : "Default color"}
                     </option>
                   ))}
                 </select>

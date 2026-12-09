@@ -99,6 +99,7 @@ export const equipmentPorts = mysqlTable(
       .references(() => equipment.id, { onDelete: "cascade" }),
     name: varchar("name", { length: 64 }).notNull(),
     portType: mysqlEnum("port_type", portTypes).default("ethernet").notNull(),
+    colorHex: varchar("color_hex", { length: 16 }),
     sortOrder: int("sort_order").default(0).notNull(),
     notes: text("notes"),
   },
@@ -214,6 +215,7 @@ export const connections = mysqlTable("connections", {
 export interface TemplatePortDef {
   name: string;
   portType: (typeof portTypes)[number];
+  colorHex?: string | null;
 }
 
 export const equipmentTemplates = mysqlTable(

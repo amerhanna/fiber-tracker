@@ -13,6 +13,7 @@ import {
 const updatePortSchema = z.object({
   name: z.string().trim().min(1).max(64).optional(),
   portType: z.enum(portTypes).optional(),
+  colorHex: z.string().trim().max(16).optional().nullable(),
   notes: z.string().trim().max(500).optional().nullable(),
 });
 
@@ -31,6 +32,7 @@ export async function PATCH(
     const updates: Partial<typeof equipmentPorts.$inferInsert> = {};
     if (body.name !== undefined) updates.name = body.name;
     if (body.portType !== undefined) updates.portType = body.portType;
+    if (body.colorHex !== undefined) updates.colorHex = body.colorHex || null;
     if (body.notes !== undefined) updates.notes = body.notes || null;
 
     if (Object.keys(updates).length === 0) {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowRight, Pencil, Plus, Search, Trash2 } from "lucide-react";
@@ -39,12 +39,20 @@ interface SiteOption {
 export function CablesClient({
   initialCables,
   sites,
+  initialHighlightCableId = null,
 }: {
   initialCables: CableRow[];
   sites: SiteOption[];
+  initialHighlightCableId?: number | null;
 }) {
   const router = useRouter();
   const [cables, setCables] = useState(initialCables);
+
+  useEffect(() => {
+    if (!initialHighlightCableId) return;
+    const el = document.getElementById(`cable-row-${initialHighlightCableId}`);
+    if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [initialHighlightCableId]);
   const [typeFilter, setTypeFilter] = useState<CategoryFilter>("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [modalOpen, setModalOpen] = useState(false);
@@ -371,7 +379,15 @@ export function CablesClient({
               </tr>
             ) : (
               filteredCables.map((cable) => (
-                <tr key={cable.id}>
+                <tr
+                  key={cable.id}
+                  id={`cable-row-${cable.id}`}
+                  className={
+                    initialHighlightCableId === cable.id
+                      ? "bg-blue-50/80 ring-2 ring-inset ring-blue-400"
+                      : undefined
+                  }
+                >
                   <th
                     scope="row"
                     className="px-4 py-3 font-mono font-bold text-slate-900"

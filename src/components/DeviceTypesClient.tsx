@@ -4,7 +4,8 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Layers, Pencil, Plus, Trash2 } from "lucide-react";
 import { equipmentTypes, TemplatePortDef } from "@/db/schema";
-import { formatEquipmentType, formatPortType } from "@/lib/colors";
+import { formatEquipmentType } from "@/lib/colors";
+import { PortIcon } from "./PortIcon";
 import { ModalDialog } from "./ModalDialog";
 import {
   createDefaultPortGroups,
@@ -206,12 +207,14 @@ export function DeviceTypesClient({
               {tpl.defaultPorts.map((p) => (
                 <span
                   key={p.name}
-                  className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[11px] text-slate-700"
+                  className="inline-flex items-center gap-1.5 rounded border border-slate-200 bg-slate-50 px-1.5 py-1 font-mono text-[11px] text-slate-700"
                 >
-                  {p.name}{" "}
-                  <span className="text-slate-400">
-                    ({formatPortType(p.portType)})
-                  </span>
+                  <PortIcon
+                    portType={p.portType}
+                    colorHex={p.colorHex}
+                    size="sm"
+                  />
+                  <span>{p.name}</span>
                 </span>
               ))}
             </div>

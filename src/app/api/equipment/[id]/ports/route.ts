@@ -17,6 +17,7 @@ const addPortsSchema = z.union([
         z.object({
           name: z.string().trim().min(1).max(64),
           portType: z.enum(portTypes).default("ethernet"),
+          colorHex: z.string().trim().max(16).optional().nullable(),
           notes: z.string().trim().max(500).optional().nullable(),
         })
       )
@@ -26,6 +27,7 @@ const addPortsSchema = z.union([
   z.object({
     name: z.string().trim().min(1).max(64),
     portType: z.enum(portTypes).default("ethernet"),
+    colorHex: z.string().trim().max(16).optional().nullable(),
     notes: z.string().trim().max(500).optional().nullable(),
   }),
   z.object({
@@ -34,6 +36,7 @@ const addPortsSchema = z.union([
       start: z.number().int().min(0).max(1000),
       end: z.number().int().min(0).max(1000),
       portType: z.enum(portTypes).default("ethernet"),
+      colorHex: z.string().trim().max(16).optional().nullable(),
     }),
   }),
 ]);
@@ -69,12 +72,13 @@ export async function POST(
           equipmentId,
           name: p.name,
           portType: p.portType,
+          colorHex: p.colorHex || null,
           sortOrder: nextOrder + idx,
           notes: p.notes || null,
         }))
       );
     } else if ("bulk" in body) {
-      const { prefix, start, end, portType } = body.bulk;
+      const { prefix, start, end, portType, colorHex } = body.bulk;
       if (end < start || end - start > 128) {
         return jsonError("Bulk port range must be between 0 and 128 ports.", 400);
       }
@@ -84,6 +88,7 @@ export async function POST(
           equipmentId,
           name: `${prefix}${n}`,
           portType,
+          colorHex: colorHex || null,
           sortOrder: nextOrder + (n - start),
         });
       }
@@ -93,6 +98,7 @@ export async function POST(
         equipmentId,
         name: body.name,
         portType: body.portType,
+        colorHex: body.colorHex || null,
         sortOrder: nextOrder,
         notes: body.notes || null,
       });

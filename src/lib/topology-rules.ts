@@ -372,6 +372,16 @@ export interface TraceHop {
   subtitle?: string;
   colorHex?: string;
   mismatchWarning?: boolean;
+  equipmentId?: number;
+  equipmentName?: string;
+  portId?: number;
+  portName?: string;
+  cableId?: number;
+  cableName?: string;
+  strandId?: number;
+  strandLabel?: string;
+  spliceBoxId?: number;
+  spliceBoxName?: string;
 }
 
 export function traceFromStart(
@@ -410,6 +420,10 @@ export function traceFromStart(
       siteName: getSiteName(eq.siteId),
       title: `${eq.name} : ${port.name}`,
       subtitle: `${eq.type.replace("_", " ")} (${port.portType})`,
+      equipmentId: eq.id,
+      equipmentName: eq.name,
+      portId: port.id,
+      portName: port.name,
     });
 
     const conn = graph.connections.find(
@@ -448,6 +462,8 @@ export function traceFromStart(
           siteName: getSiteName(eq.siteId),
           title: `Media Conversion (${eq.name})`,
           subtitle: `${port.name} → ${siblingPorts[0].name}`,
+          equipmentId: eq.id,
+          equipmentName: eq.name,
         });
         walkPort(siblingPorts[0].id);
       }
@@ -478,6 +494,8 @@ export function traceFromStart(
               siteName: getSiteName(eq.siteId),
               title: `Optical Split (${eq.name})`,
               subtitle: `${inputPort.name} → ${outPort.name}`,
+              equipmentId: eq.id,
+              equipmentName: eq.name,
             });
             walkPort(outPort.id);
           }
@@ -489,6 +507,8 @@ export function traceFromStart(
             siteName: getSiteName(eq.siteId),
             title: `Optical Splitter (${eq.name})`,
             subtitle: `${port.name} → ${inputPort.name}`,
+            equipmentId: eq.id,
+            equipmentName: eq.name,
           });
           walkPort(inputPort.id, undefined, true);
         }
@@ -523,6 +543,8 @@ export function traceFromStart(
       subtitle: isIntra
         ? `Intra-site @ ${getSiteName(enteredAtSiteId)}`
         : `${getSiteName(enteredAtSiteId)} ↔ ${getSiteName(emergeSiteId)}`,
+      cableId: cable.id,
+      cableName: cable.name,
     });
 
     const farConn = graph.connections.find(
@@ -599,6 +621,10 @@ export function traceFromStart(
         ? `${cable.category} @ ${getSiteName(enteredAtSiteId)}`
         : `${getSiteName(enteredAtSiteId)} ↔ ${getSiteName(farSiteId)}`,
       colorHex: splicedPeerColorHex ?? strand.colorHex,
+      cableId: cable.id,
+      cableName: cable.name,
+      strandId: strand.id,
+      strandLabel: strand.label,
     });
 
     const emergeSiteId = isIntra ? enteredAtSiteId : farSiteId;
@@ -631,6 +657,8 @@ export function traceFromStart(
           ? `${strand.label} ↔ ${nextStrand.label}${sp.tray ? ` (Tray ${sp.tray})` : ""}`
           : undefined,
         mismatchWarning: mismatch,
+        spliceBoxId: sb.id,
+        spliceBoxName: sb.name,
       });
       walkStrand(nextStrandId, sb.siteId, sp.id);
       return;

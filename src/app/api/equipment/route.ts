@@ -14,6 +14,7 @@ import {
   jsonError,
   requireApiSession,
 } from "@/lib/api-helpers";
+import { loadEquipmentInventory } from "@/lib/topology-db";
 
 const createEquipmentSchema = z.object({
   siteId: z.number().int().positive(),
@@ -26,6 +27,7 @@ const createEquipmentSchema = z.object({
       z.object({
         name: z.string().trim().min(1).max(64),
         portType: z.enum(portTypes).default("ethernet"),
+        colorHex: z.string().trim().max(16).optional().nullable(),
         notes: z.string().trim().max(500).optional().nullable(),
       })
     )
@@ -36,6 +38,7 @@ const createEquipmentSchema = z.object({
       start: z.number().int().min(0).max(1000),
       end: z.number().int().min(0).max(1000),
       portType: z.enum(portTypes).default("ethernet"),
+      colorHex: z.string().trim().max(16).optional().nullable(),
     })
     .optional(),
 });
@@ -45,29 +48,13 @@ export async function GET(req: NextRequest) {
   if ("error" in auth) return auth.error;
 
   const siteIdParam = req.nextUrl.searchParams.get("siteId");
-  const allSites = await db.select().from(sites);
-  const siteMap = new Map(allSites.map((s) => [s.id, s]));
+  const filterSiteId =
+    siteIdParam && Number.isInteger(Number(siteIdParam))
+      ? Number(siteIdParam)
+      : undefined;
 
-  const eqRows = siteIdParam
-    ? await db
-        .select()
-        .from(equipment)
-        .where(eq(equipment.siteId, Number(siteIdParam)))
-        .orderBy(asc(equipment.name))
-    : await db.select().from(equipment).orderBy(asc(equipment.name));
-
-  const ports = await db
-    .select()
-    .from(equipmentPorts)
-    .orderBy(asc(equipmentPorts.sortOrder), asc(equipmentPorts.id));
-
-  return NextResponse.json({
-    equipment: eqRows.map((e) => ({
-      ...e,
-      siteName: siteMap.get(e.siteId)?.name ?? "Unknown",
-      ports: ports.filter((p) => p.equipmentId === e.id),
-    })),
-  });
+  const equipmentList = await loadEquipmentInventory(filterSiteId);
+  return NextResponse.json({ equipment: equipmentList });
 }
 
 export async function POST(req: NextRequest) {
@@ -100,12 +87,13 @@ export async function POST(req: NextRequest) {
           equipmentId: eqId,
           name: p.name,
           portType: p.portType,
+          colorHex: p.colorHex || null,
           sortOrder: idx + 1,
           notes: p.notes || null,
         });
       });
     } else if (body.bulkPorts) {
-      const { prefix, start, end, portType } = body.bulkPorts;
+      const { prefix, start, end, portType, colorHex } = body.bulkPorts;
       if (end < start || end - start > 128) {
         return jsonError("Bulk port range must be between 0 and 128 ports.", 400);
       }
@@ -114,6 +102,7 @@ export async function POST(req: NextRequest) {
           equipmentId: eqId,
           name: `${prefix}${n}`,
           portType,
+          colorHex: colorHex || null,
           sortOrder: n - start + 1,
         });
       }

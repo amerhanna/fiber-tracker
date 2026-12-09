@@ -3,6 +3,7 @@
 import { Plus, Trash2 } from "lucide-react";
 import { portTypes } from "@/db/schema";
 import { formatPortType } from "@/lib/colors";
+import { PORT_COLOR_PRESETS, PortIcon } from "./PortIcon";
 
 export interface PortGroupRow {
   id: string;
@@ -12,6 +13,7 @@ export interface PortGroupRow {
   end: string;
   names: string;
   portType: (typeof portTypes)[number];
+  colorHex?: string;
 }
 
 export function createDefaultPortGroups(): PortGroupRow[] {
@@ -24,51 +26,84 @@ export function createDefaultPortGroups(): PortGroupRow[] {
       end: "4",
       names: "",
       portType: "ethernet",
+      colorHex: "",
     },
   ];
 }
 
 export function portDefsToGroups(
-  defs: Array<{ name: string; portType: (typeof portTypes)[number] }>
+  defs: Array<{
+    name: string;
+    portType: (typeof portTypes)[number];
+    colorHex?: string | null;
+  }>
 ): PortGroupRow[] {
   if (defs.length === 0) return createDefaultPortGroups();
-  const byType = new Map<(typeof portTypes)[number], string[]>();
+  const byTypeAndColor = new Map<
+    string,
+    { portType: (typeof portTypes)[number]; colorHex: string; names: string[] }
+  >();
   for (const d of defs) {
-    if (!byType.has(d.portType)) byType.set(d.portType, []);
-    byType.get(d.portType)!.push(d.name);
+    const color = d.colorHex ?? "";
+    const key = `${d.portType}|${color}`;
+    if (!byTypeAndColor.has(key)) {
+      byTypeAndColor.set(key, {
+        portType: d.portType,
+        colorHex: color,
+        names: [],
+      });
+    }
+    byTypeAndColor.get(key)!.names.push(d.name);
   }
-  return Array.from(byType.entries()).map(([portType, names], idx) => ({
+  return Array.from(byTypeAndColor.values()).map((entry, idx) => ({
     id: `tpl-${idx}-${Date.now()}`,
     mode: "names",
     prefix: "port",
     start: "1",
     end: "1",
-    names: names.join(", "),
-    portType,
+    names: entry.names.join(", "),
+    portType: entry.portType,
+    colorHex: entry.colorHex,
   }));
 }
 
 export function expandPortGroups(
   groups: PortGroupRow[]
-): Array<{ name: string; portType: (typeof portTypes)[number] }> {
-  const result: Array<{ name: string; portType: (typeof portTypes)[number] }> =
-    [];
+): Array<{
+  name: string;
+  portType: (typeof portTypes)[number];
+  colorHex?: string | null;
+}> {
+  const result: Array<{
+    name: string;
+    portType: (typeof portTypes)[number];
+    colorHex?: string | null;
+  }> = [];
   const seen = new Set<string>();
 
-  const pushPort = (name: string, portType: (typeof portTypes)[number]) => {
+  const pushPort = (
+    name: string,
+    portType: (typeof portTypes)[number],
+    colorHex?: string
+  ) => {
+    const cleanColor = colorHex?.trim() ? colorHex.trim() : null;
     if (portType === "fiber_pair") {
       for (const suffix of ["RX", "TX"]) {
         const pairName = `${name} (${suffix})`;
         if (!seen.has(pairName)) {
           seen.add(pairName);
-          result.push({ name: pairName, portType: "direct_fiber" });
+          result.push({
+            name: pairName,
+            portType: "direct_fiber",
+            colorHex: cleanColor,
+          });
         }
       }
       return;
     }
     if (!seen.has(name)) {
       seen.add(name);
-      result.push({ name, portType });
+      result.push({ name, portType, colorHex: cleanColor });
     }
   };
 
@@ -85,7 +120,7 @@ export function expandPortGroups(
         for (let n = startNum; n <= endNum; n++) {
           const name = `${g.prefix.trim()}${n}`;
           if (name) {
-            pushPort(name, g.portType);
+            pushPort(name, g.portType, g.colorHex);
           }
         }
       }
@@ -95,7 +130,7 @@ export function expandPortGroups(
         .map((x) => x.trim())
         .filter(Boolean);
       for (const name of parts) {
-        pushPort(name, g.portType);
+        pushPort(name, g.portType, g.colorHex);
       }
     }
   }
@@ -263,6 +298,23 @@ export function PortBuilder({
                     </option>
                   ))}
                 </select>
+                <label htmlFor={`pg-color-${g.id}`} className="sr-only">
+                  Port color for group {idx + 1}
+                </label>
+                <select
+                  id={`pg-color-${g.id}`}
+                  value={g.colorHex ?? ""}
+                  onChange={(e) =>
+                    updateGroup(g.id, { colorHex: e.target.value })
+                  }
+                  className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                >
+                  {PORT_COLOR_PRESETS.map((c) => (
+                    <option key={c.label} value={c.hex}>
+                      {c.hex ? `Color: ${c.label}` : "Color: Default"}
+                    </option>
+                  ))}
+                </select>
                 {groups.length > 1 ? (
                   <button
                     type="button"
@@ -356,16 +408,14 @@ export function PortBuilder({
       </div>
 
       {expanded.length > 0 ? (
-        <div className="flex flex-wrap gap-1 pt-1">
+        <div className="flex flex-wrap gap-1.5 pt-1">
           {expanded.slice(0, 16).map((p) => (
             <span
               key={p.name}
-              className="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] text-slate-700"
+              className="inline-flex items-center gap-1.5 rounded border border-slate-200 bg-white px-1.5 py-1 font-mono text-[10px] text-slate-700"
             >
-              {p.name}{" "}
-              <span className="text-slate-400">
-                ({formatPortType(p.portType)})
-              </span>
+              <PortIcon portType={p.portType} colorHex={p.colorHex} size="sm" />
+              <span>{p.name}</span>
             </span>
           ))}
           {expanded.length > 16 ? (

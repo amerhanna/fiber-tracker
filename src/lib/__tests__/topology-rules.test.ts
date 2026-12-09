@@ -267,6 +267,24 @@ describe("topology-rules", () => {
       "Cable Eth-1-2 (ethernet)",
       "sw2 : port1",
     ]);
+    expect(hops[0]).toMatchObject({
+      equipmentId: 1,
+      equipmentName: "sw1",
+      portId: 10,
+      portName: "port1",
+      siteId: 1,
+    });
+    expect(hops[1]).toMatchObject({
+      cableId: 30,
+      cableName: "Eth-1-2",
+    });
+    expect(hops[2]).toMatchObject({
+      equipmentId: 2,
+      equipmentName: "sw2",
+      portId: 20,
+      portName: "port1",
+      siteId: 2,
+    });
   });
 
   it("supports intra-site fiber_patch cable linking two ports without strands", () => {

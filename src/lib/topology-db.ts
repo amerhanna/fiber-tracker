@@ -268,6 +268,176 @@ export async function loadNetworkOverview() {
   };
 }
 
+export interface PortConnectionDetail {
+  id: number;
+  kind: "strand" | "cable" | "port" | "external";
+  label: string | null;
+  summary: string;
+  strand?: {
+    id: number;
+    label: string;
+    colorHex: string;
+    cableId: number;
+    cableName: string;
+    splicedToLabel?: string | null;
+    splicedToColorHex?: string | null;
+  };
+  cable?: {
+    id: number;
+    name: string;
+    category: string;
+    remoteSiteName: string | null;
+    farPortSummary?: string | null;
+  };
+  peerPort?: {
+    id: number;
+    name: string;
+    equipmentId: number;
+    equipmentName: string;
+  };
+  externalText?: string;
+}
+
+function buildPortConnectionDetail(params: {
+  portId: number;
+  siteId: number;
+  allConns: Array<{
+    id: number;
+    siteId: number;
+    portAId: number;
+    kind: "strand" | "cable" | "port" | "external";
+    strandId: number | null;
+    cableId: number | null;
+    portBId: number | null;
+    externalText: string | null;
+    label: string | null;
+  }>;
+  strandMap: Map<number, typeof cableStrands.$inferSelect>;
+  cableMap: Map<number, typeof cables.$inferSelect>;
+  siteMap: Map<number, typeof sites.$inferSelect>;
+  eqMap: Map<number, typeof equipment.$inferSelect>;
+  portMap: Map<number, typeof equipmentPorts.$inferSelect>;
+  pigtailPeerMap: Map<number, { label: string; colorHex: string }>;
+}): PortConnectionDetail | null {
+  const {
+    portId,
+    siteId,
+    allConns,
+    strandMap,
+    cableMap,
+    siteMap,
+    eqMap,
+    portMap,
+    pigtailPeerMap,
+  } = params;
+
+  const conn = allConns.find(
+    (c) => c.portAId === portId || (c.kind === "port" && c.portBId === portId)
+  );
+  if (!conn) return null;
+
+  if (conn.kind === "strand" && conn.strandId) {
+    const s = strandMap.get(conn.strandId);
+    const c = s ? cableMap.get(s.cableId) : null;
+    const peer =
+      s && c?.category === "pigtail" ? pigtailPeerMap.get(s.id) : undefined;
+    return {
+      id: conn.id,
+      kind: "strand",
+      label: conn.label,
+      summary: peer
+        ? `${c?.name ?? "pigtail"} (${peer.label})`
+        : c
+        ? c.category === "pigtail" && c.name === s?.label
+          ? c.name
+          : `${c.name}-${s?.label ?? "?"}`
+        : "Strand",
+      strand: s
+        ? {
+            id: s.id,
+            label: s.label,
+            colorHex: s.colorHex,
+            cableId: s.cableId,
+            cableName: c?.name ?? "?",
+            splicedToLabel: peer?.label ?? null,
+            splicedToColorHex: peer?.colorHex ?? null,
+          }
+        : undefined,
+    };
+  }
+
+  if (conn.kind === "cable" && conn.cableId) {
+    const c = cableMap.get(conn.cableId);
+    const intra = c ? isIntraSiteCable(c) : true;
+    const remoteId =
+      c && !intra ? (c.siteAId === siteId ? c.siteBId : c.siteAId) : null;
+    const remoteSiteName = remoteId ? siteMap.get(remoteId)?.name ?? null : null;
+
+    const farConn = allConns.find(
+      (oc) =>
+        oc.id !== conn.id && oc.kind === "cable" && oc.cableId === conn.cableId
+    );
+    const farPort = farConn ? portMap.get(farConn.portAId) : null;
+    const farEq = farPort ? eqMap.get(farPort.equipmentId) : null;
+    const farPortSummary =
+      farPort && farEq ? `${farEq.name} ${farPort.name}` : null;
+
+    return {
+      id: conn.id,
+      kind: "cable",
+      label: conn.label,
+      summary: c
+        ? farPortSummary
+          ? `${c.name} (${farPortSummary})`
+          : remoteSiteName
+          ? `${c.name} (${remoteSiteName})`
+          : c.name
+        : "Cable",
+      cable: c
+        ? {
+            id: c.id,
+            name: c.name,
+            category: c.category,
+            remoteSiteName,
+            farPortSummary,
+          }
+        : undefined,
+    };
+  }
+
+  if (conn.kind === "port" && conn.portBId) {
+    const peerId = conn.portAId === portId ? conn.portBId : conn.portAId;
+    const peerPort = portMap.get(peerId);
+    const peerEq = peerPort ? eqMap.get(peerPort.equipmentId) : null;
+    return {
+      id: conn.id,
+      kind: "port",
+      label: conn.label,
+      summary: `${peerEq?.name ?? "?"} : ${peerPort?.name ?? "?"}`,
+      peerPort: peerPort
+        ? {
+            id: peerPort.id,
+            name: peerPort.name,
+            equipmentId: peerPort.equipmentId,
+            equipmentName: peerEq?.name ?? "?",
+          }
+        : undefined,
+    };
+  }
+
+  if (conn.kind === "external") {
+    return {
+      id: conn.id,
+      kind: "external",
+      label: conn.label,
+      summary: conn.externalText ?? "External device",
+      externalText: conn.externalText ?? "",
+    };
+  }
+
+  return null;
+}
+
 export async function loadSiteDetail(siteId: number) {
   const [siteRow] = await db
     .select()
@@ -283,7 +453,7 @@ export async function loadSiteDetail(siteId: number) {
     allStrands,
     siteBoxes,
     allSplices,
-    siteEq,
+    allEq,
     allPorts,
     allConns,
     allTemplates,
@@ -302,11 +472,7 @@ export async function loadSiteDetail(siteId: number) {
       .where(eq(spliceBoxes.siteId, siteId))
       .orderBy(asc(spliceBoxes.name)),
     db.select().from(splices).orderBy(asc(splices.id)),
-    db
-      .select()
-      .from(equipment)
-      .where(eq(equipment.siteId, siteId))
-      .orderBy(asc(equipment.name)),
+    db.select().from(equipment).orderBy(asc(equipment.name)),
     db
       .select()
       .from(equipmentPorts)
@@ -320,7 +486,8 @@ export async function loadSiteDetail(siteId: number) {
   const cableMap = new Map(siteCables.map((c) => [c.id, c]));
   const strandMap = new Map(allStrands.map((s) => [s.id, s]));
   const boxMap = new Map(siteBoxes.map((b) => [b.id, b]));
-  const eqMap = new Map(siteEq.map((e) => [e.id, e]));
+  const siteEq = allEq.filter((e) => e.siteId === siteId);
+  const eqMap = new Map(allEq.map((e) => [e.id, e]));
   const portMap = new Map(allPorts.map((p) => [p.id, p]));
 
   // All splices that occur at THIS site
@@ -485,135 +652,20 @@ export async function loadSiteDetail(siteId: number) {
   const equipmentDetailed = siteEq.map((eqRow) => {
     const ports = allPorts
       .filter((p) => p.equipmentId === eqRow.id)
-      .map((p) => {
-        const conn = siteConns.find(
-          (c) => c.portAId === p.id || (c.kind === "port" && c.portBId === p.id)
-        );
-
-        let connectionDetail: null | {
-          id: number;
-          kind: "strand" | "cable" | "port" | "external";
-          label: string | null;
-          summary: string;
-          strand?: {
-            id: number;
-            label: string;
-            colorHex: string;
-            cableId: number;
-            cableName: string;
-            splicedToLabel?: string | null;
-            splicedToColorHex?: string | null;
-          };
-          cable?: {
-            id: number;
-            name: string;
-            category: string;
-            remoteSiteName: string | null;
-          };
-          peerPort?: {
-            id: number;
-            name: string;
-            equipmentId: number;
-            equipmentName: string;
-          };
-          externalText?: string;
-        } = null;
-
-        if (conn) {
-          if (conn.kind === "strand" && conn.strandId) {
-            const s = strandMap.get(conn.strandId);
-            const c = s ? cableMap.get(s.cableId) : null;
-            const peer =
-              s && c?.category === "pigtail"
-                ? pigtailPeerMap.get(s.id)
-                : undefined;
-            connectionDetail = {
-              id: conn.id,
-              kind: "strand",
-              label: conn.label,
-              summary: peer
-                ? `${c?.name ?? "pigtail"} (${peer.label})`
-                : c
-                ? c.category === "pigtail" && c.name === s?.label
-                  ? c.name
-                  : `${c.name} - ${s?.label ?? "?"}`
-                : "Strand",
-              strand: s
-                ? {
-                    id: s.id,
-                    label: s.label,
-                    colorHex: s.colorHex,
-                    cableId: s.cableId,
-                    cableName: c?.name ?? "?",
-                    splicedToLabel: peer?.label ?? null,
-                    splicedToColorHex: peer?.colorHex ?? null,
-                  }
-                : undefined,
-            };
-          } else if (conn.kind === "cable" && conn.cableId) {
-            const c = cableMap.get(conn.cableId);
-            const intra = c ? isIntraSiteCable(c) : true;
-            const remoteId =
-              c && !intra
-                ? c.siteAId === siteId
-                  ? c.siteBId
-                  : c.siteAId
-                : null;
-            const remoteSiteName = remoteId
-              ? siteMap.get(remoteId)?.name ?? null
-              : null;
-            connectionDetail = {
-              id: conn.id,
-              kind: "cable",
-              label: conn.label,
-              summary: c
-                ? remoteSiteName
-                  ? `${c.name} (${c.category} → ${remoteSiteName})`
-                  : `${c.name} (${c.category})`
-                : "Cable",
-              cable: c
-                ? {
-                    id: c.id,
-                    name: c.name,
-                    category: c.category,
-                    remoteSiteName,
-                  }
-                : undefined,
-            };
-          } else if (conn.kind === "port" && conn.portBId) {
-            const peerId = conn.portAId === p.id ? conn.portBId : conn.portAId;
-            const peerPort = portMap.get(peerId);
-            const peerEq = peerPort ? eqMap.get(peerPort.equipmentId) : null;
-            connectionDetail = {
-              id: conn.id,
-              kind: "port",
-              label: conn.label,
-              summary: `${peerEq?.name ?? "?"} : ${peerPort?.name ?? "?"}`,
-              peerPort: peerPort
-                ? {
-                    id: peerPort.id,
-                    name: peerPort.name,
-                    equipmentId: peerPort.equipmentId,
-                    equipmentName: peerEq?.name ?? "?",
-                  }
-                : undefined,
-            };
-          } else if (conn.kind === "external") {
-            connectionDetail = {
-              id: conn.id,
-              kind: "external",
-              label: conn.label,
-              summary: conn.externalText ?? "External device",
-              externalText: conn.externalText ?? "",
-            };
-          }
-        }
-
-        return {
-          ...p,
-          connection: connectionDetail,
-        };
-      });
+      .map((p) => ({
+        ...p,
+        connection: buildPortConnectionDetail({
+          portId: p.id,
+          siteId,
+          allConns,
+          strandMap,
+          cableMap,
+          siteMap,
+          eqMap,
+          portMap,
+          pigtailPeerMap,
+        }),
+      }));
 
     return {
       ...eqRow,
@@ -636,6 +688,54 @@ export async function loadSiteDetail(siteId: number) {
     equipment: equipmentDetailed,
     equipmentTemplates: allTemplates,
   };
+}
+
+export async function loadEquipmentInventory(filterSiteId?: number) {
+  const [allSites, allEq, allPorts, allCables, allStrands, allSplices, allConns] =
+    await Promise.all([
+      db.select().from(sites).orderBy(asc(sites.name)),
+      db.select().from(equipment).orderBy(asc(equipment.name)),
+      db
+        .select()
+        .from(equipmentPorts)
+        .orderBy(asc(equipmentPorts.sortOrder), asc(equipmentPorts.id)),
+      db.select().from(cables),
+      db.select().from(cableStrands),
+      db.select().from(splices),
+      db.select().from(connections),
+    ]);
+
+  const siteMap = new Map(allSites.map((s) => [s.id, s]));
+  const cableMap = new Map(allCables.map((c) => [c.id, c]));
+  const strandMap = new Map(allStrands.map((s) => [s.id, s]));
+  const eqMap = new Map(allEq.map((e) => [e.id, e]));
+  const portMap = new Map(allPorts.map((p) => [p.id, p]));
+  const pigtailPeerMap = buildPigtailPeerMap(allSplices, strandMap, cableMap);
+
+  const filteredEq = filterSiteId
+    ? allEq.filter((e) => e.siteId === filterSiteId)
+    : allEq;
+
+  return filteredEq.map((eqRow) => ({
+    ...eqRow,
+    siteName: siteMap.get(eqRow.siteId)?.name ?? "Unknown",
+    ports: allPorts
+      .filter((p) => p.equipmentId === eqRow.id)
+      .map((p) => ({
+        ...p,
+        connection: buildPortConnectionDetail({
+          portId: p.id,
+          siteId: eqRow.siteId,
+          allConns,
+          strandMap,
+          cableMap,
+          siteMap,
+          eqMap,
+          portMap,
+          pigtailPeerMap,
+        }),
+      })),
+  }));
 }
 
 /**

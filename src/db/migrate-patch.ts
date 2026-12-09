@@ -142,6 +142,16 @@ async function main() {
       await conn.query("ALTER TABLE `cables` DROP INDEX `cables_name_idx`");
     }
 
+    // 5b. Add optional color_hex column to equipment_ports
+    const [portColorCols] = await conn.query<mysql.RowDataPacket[]>(
+      "SHOW COLUMNS FROM `equipment_ports` LIKE 'color_hex'"
+    );
+    if (portColorCols.length === 0) {
+      await conn.query(
+        "ALTER TABLE `equipment_ports` ADD COLUMN `color_hex` varchar(16) NULL AFTER `port_type`"
+      );
+    }
+
     // 6. Remove stray fiber strands from non-fiber cables
     const nonFiberCables = await db
       .select()

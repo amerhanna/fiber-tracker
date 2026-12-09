@@ -1,7 +1,16 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { AlertTriangle, ArrowDown, Cable, Cpu, GitMerge, MapPin, Plug } from "lucide-react";
+import Link from "next/link";
+import {
+  AlertTriangle,
+  ArrowDown,
+  Cable,
+  Cpu,
+  GitMerge,
+  MapPin,
+  Plug,
+} from "lucide-react";
 import type { TraceHop } from "@/lib/topology-rules";
 import { ModalDialog } from "./ModalDialog";
 
@@ -57,12 +66,98 @@ export function TraceModal({ target, onClose }: TraceModalProps) {
   const error = result?.key === targetKey ? result.error : null;
   const hops = result?.key === targetKey ? result.hops : [];
 
+  function renderHopTitle(hop: TraceHop) {
+    if (hop.kind === "port" && hop.equipmentId && hop.equipmentName) {
+      return (
+        <span className="text-sm font-semibold text-slate-900">
+          <Link
+            href={`/equipment?eq=${hop.equipmentId}`}
+            onClick={onClose}
+            className="text-blue-700 hover:underline"
+          >
+            {hop.equipmentName}
+          </Link>
+          {hop.portName ? ` : ${hop.portName}` : ""}
+        </span>
+      );
+    }
+
+    if (hop.kind === "device_bridge" && hop.equipmentId && hop.equipmentName) {
+      const idx = hop.title.indexOf(hop.equipmentName);
+      if (idx >= 0) {
+        const before = hop.title.slice(0, idx);
+        const after = hop.title.slice(idx + hop.equipmentName.length);
+        return (
+          <span className="text-sm font-semibold text-slate-900">
+            {before}
+            <Link
+              href={`/equipment?eq=${hop.equipmentId}`}
+              onClick={onClose}
+              className="text-blue-700 hover:underline"
+            >
+              {hop.equipmentName}
+            </Link>
+            {after}
+          </span>
+        );
+      }
+    }
+
+    if (
+      (hop.kind === "cable" || hop.kind === "cable_strand") &&
+      hop.cableId &&
+      hop.cableName
+    ) {
+      const idx = hop.title.indexOf(hop.cableName);
+      if (idx >= 0) {
+        const before = hop.title.slice(0, idx);
+        const after = hop.title.slice(idx + hop.cableName.length);
+        return (
+          <span className="text-sm font-semibold text-slate-900">
+            {before}
+            <Link
+              href={`/cables?cable=${hop.cableId}`}
+              onClick={onClose}
+              className="text-blue-700 hover:underline"
+            >
+              {hop.cableName}
+            </Link>
+            {after}
+          </span>
+        );
+      }
+      return (
+        <Link
+          href={`/cables?cable=${hop.cableId}`}
+          onClick={onClose}
+          className="text-sm font-semibold text-blue-700 hover:underline"
+        >
+          {hop.title}
+        </Link>
+      );
+    }
+
+    if (hop.kind === "site_destination") {
+      return (
+        <Link
+          href={`/sites/${hop.siteId}`}
+          onClick={onClose}
+          className="text-sm font-semibold text-blue-700 hover:underline"
+        >
+          {hop.title}
+        </Link>
+      );
+    }
+
+    return <span className="text-sm font-semibold text-slate-900">{hop.title}</span>;
+  }
+
   return (
     <ModalDialog
       open={Boolean(target)}
       onClose={onClose}
       title={target ? `Signal Path Trace: ${target.label}` : "Signal Path Trace"}
-      subtitle="End-to-end physical and media-converted path across sites"
+      subtitle="Click any site, equipment, or cable name in the trace to open its view."
       maxWidthClass="max-w-xl"
     >
       {loading ? (
@@ -101,12 +196,14 @@ export function TraceModal({ target, onClose }: TraceModalProps) {
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-sm font-semibold text-slate-900">
-                      {hop.title}
-                    </span>
-                    <span className="rounded bg-slate-200/80 px-1.5 py-0.5 font-mono text-[11px] text-slate-700">
+                    {renderHopTitle(hop)}
+                    <Link
+                      href={`/sites/${hop.siteId}`}
+                      onClick={onClose}
+                      className="rounded bg-slate-200/80 px-1.5 py-0.5 font-mono text-[11px] text-slate-700 hover:bg-blue-100 hover:text-blue-800 transition-colors"
+                    >
                       {hop.siteName}
-                    </span>
+                    </Link>
                   </div>
                   {hop.subtitle ? (
                     <p className="mt-0.5 text-xs text-slate-600">{hop.subtitle}</p>

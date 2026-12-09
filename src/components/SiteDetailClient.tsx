@@ -28,6 +28,7 @@ import {
   PortGroupRow,
 } from "./PortBuilder";
 import { SiteDetailData, SiteDiagram } from "./SiteDiagram";
+import { PORT_COLOR_PRESETS, PortIcon } from "./PortIcon";
 import { TraceModal } from "./TraceModal";
 
 export function SiteDetailClient({
@@ -130,6 +131,7 @@ export function SiteDetailClient({
     id: number;
     name: string;
     portType: (typeof portTypes)[number];
+    colorHex: string;
     equipmentName: string;
   } | null>(null);
 
@@ -537,6 +539,7 @@ export function SiteDetailClient({
         body: JSON.stringify({
           name: editingPort.name,
           portType: editingPort.portType,
+          colorHex: editingPort.colorHex || null,
         }),
       });
       const data = await res.json();
@@ -1519,56 +1522,74 @@ export function SiteDetailClient({
                                 >
                                   {port.name}
                                 </th>
-                                <td className="py-2 px-3 text-slate-500">
-                                  {formatPortType(port.portType)}
+                                <td className="py-2 px-3">
+                                  <PortIcon
+                                    portType={port.portType}
+                                    colorHex={port.colorHex}
+                                    connected={Boolean(port.connection)}
+                                    size="sm"
+                                  />
                                 </td>
                                 <td className="py-2 px-3">
                                   {port.connection ? (
-                                    port.connection.kind === "strand" &&
-                                    port.connection.strand ? (
-                                      <span
-                                        className={`inline-block rounded transition ${
-                                          portHighlighted
-                                            ? "ring-2 ring-blue-500"
-                                            : ""
-                                        }`}
-                                      >
-                                        <FiberBadge
-                                          cableName={
-                                            port.connection.strand.cableName
-                                          }
-                                          strandLabel={
-                                            port.connection.strand.label
-                                          }
-                                          colorHex={
-                                            port.connection.strand.colorHex
-                                          }
-                                          splicedToLabel={
-                                            port.connection.strand
-                                              .splicedToLabel
-                                          }
-                                          splicedToColorHex={
-                                            port.connection.strand
-                                              .splicedToColorHex
-                                          }
-                                          compact
-                                        />
-                                      </span>
-                                    ) : port.connection.kind === "external" ? (
-                                    <span className="inline-flex items-center rounded-md bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-xs font-medium text-emerald-800">
-                                      {port.connection.externalText}
-                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setTraceTarget({
+                                          type: "port",
+                                          id: port.id,
+                                          label: `${eq.name} : ${port.name}`,
+                                        })
+                                      }
+                                      title="Click to trace this connection"
+                                      className="text-left rounded transition hover:opacity-85 cursor-pointer"
+                                    >
+                                      {port.connection.kind === "strand" &&
+                                      port.connection.strand ? (
+                                        <span
+                                          className={`inline-block rounded transition ${
+                                            portHighlighted
+                                              ? "ring-2 ring-blue-500"
+                                              : ""
+                                          }`}
+                                        >
+                                          <FiberBadge
+                                            cableName={
+                                              port.connection.strand.cableName
+                                            }
+                                            strandLabel={
+                                              port.connection.strand.label
+                                            }
+                                            colorHex={
+                                              port.connection.strand.colorHex
+                                            }
+                                            splicedToLabel={
+                                              port.connection.strand
+                                                .splicedToLabel
+                                            }
+                                            splicedToColorHex={
+                                              port.connection.strand
+                                                .splicedToColorHex
+                                            }
+                                            compact
+                                          />
+                                        </span>
+                                      ) : port.connection.kind === "external" ? (
+                                        <span className="inline-flex items-center rounded-md bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-xs font-medium text-emerald-800">
+                                          {port.connection.externalText}
+                                        </span>
+                                      ) : (
+                                        <span className="inline-flex items-center rounded-md bg-blue-50 border border-blue-200 px-2 py-0.5 font-mono text-xs font-medium text-blue-800">
+                                          {port.connection.summary}
+                                        </span>
+                                      )}
+                                    </button>
                                   ) : (
-                                    <span className="inline-flex items-center rounded-md bg-blue-50 border border-blue-200 px-2 py-0.5 font-mono text-xs font-medium text-blue-800">
-                                      {port.connection.summary}
+                                    <span className="text-slate-400">
+                                      Unconnected
                                     </span>
-                                  )
-                                ) : (
-                                  <span className="text-slate-400">
-                                    Unconnected
-                                  </span>
-                                )}
-                              </td>
+                                  )}
+                                </td>
                               <td className="py-2 pl-3 text-right">
                                 <div className="inline-flex items-center gap-1.5">
                                   {port.connection ? (
@@ -1650,6 +1671,7 @@ export function SiteDetailClient({
                                         name: port.name,
                                         portType:
                                           port.portType as (typeof portTypes)[number],
+                                        colorHex: port.colorHex ?? "",
                                         equipmentName: eq.name,
                                       });
                                     }}
@@ -2504,6 +2526,31 @@ export function SiteDetailClient({
                 {portTypes.map((pt) => (
                   <option key={pt} value={pt}>
                     {formatPortType(pt)}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label
+                htmlFor="edit-port-color"
+                className="block text-xs font-medium text-slate-700 mb-1"
+              >
+                Port Color (optional)
+              </label>
+              <select
+                id="edit-port-color"
+                value={editingPort.colorHex}
+                onChange={(e) =>
+                  setEditingPort({
+                    ...editingPort,
+                    colorHex: e.target.value,
+                  })
+                }
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              >
+                {PORT_COLOR_PRESETS.map((c) => (
+                  <option key={c.label} value={c.hex}>
+                    {c.hex ? c.label : "Default (no color)"}
                   </option>
                 ))}
               </select>

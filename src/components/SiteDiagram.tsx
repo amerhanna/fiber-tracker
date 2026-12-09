@@ -5,6 +5,7 @@ import { AlertTriangle, ArrowRight, Cable, Cpu, GitFork, Plug } from "lucide-rea
 import { formatCableCategory, formatEquipmentType } from "@/lib/colors";
 import type { EquipmentTemplateRow } from "./DeviceTypesClient";
 import { FiberBadge } from "./FiberBadge";
+import { PortIcon } from "./PortIcon";
 
 export interface SiteDetailData {
   site: {
@@ -87,6 +88,7 @@ export interface SiteDetailData {
       equipmentId: number;
       name: string;
       portType: string;
+      colorHex?: string | null;
       sortOrder: number;
       connection: null | {
         id: number;
@@ -107,6 +109,7 @@ export interface SiteDetailData {
           name: string;
           category: string;
           remoteSiteName: string | null;
+          farPortSummary?: string | null;
         };
         peerPort?: {
           id: number;
@@ -467,8 +470,14 @@ export function SiteDiagram({
                             : "border-slate-200 bg-white hover:border-blue-400"
                         }`}
                       >
-                        <span className="font-mono font-semibold text-slate-800">
-                          {port.name}
+                        <span className="inline-flex items-center gap-1.5 font-mono font-semibold text-slate-800">
+                          <PortIcon
+                            portType={port.portType}
+                            colorHex={port.colorHex}
+                            connected={Boolean(port.connection)}
+                            size="sm"
+                          />
+                          <span>{port.name}</span>
                         </span>
                         {port.connection ? (
                           <span className="inline-flex items-center gap-1 truncate text-[11px] font-medium text-emerald-700">

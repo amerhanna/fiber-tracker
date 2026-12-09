@@ -18,6 +18,7 @@ const templateSchema = z.object({
       z.object({
         name: z.string().trim().min(1).max(64),
         portType: z.enum(portTypes).default("ethernet"),
+        colorHex: z.string().trim().max(16).optional().nullable(),
       })
     )
     .min(1)
