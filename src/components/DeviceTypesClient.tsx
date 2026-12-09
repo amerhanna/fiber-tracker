@@ -67,6 +67,7 @@ export function DeviceTypesClient({
         end: "1",
         names: "fiber1",
         portType: "direct_fiber",
+        colorHex: "#16a34a",
       },
       {
         id: `dt2-${Date.now()}`,
@@ -76,6 +77,7 @@ export function DeviceTypesClient({
         end: "1",
         names: "eth1",
         portType: "ethernet",
+        colorHex: "#eab308",
       },
     ]);
     setError(null);
@@ -203,11 +205,11 @@ export function DeviceTypesClient({
               </div>
             </div>
 
-            <div className="mt-3 flex flex-wrap gap-1.5">
+            <div className="mt-3 flex flex-wrap gap-2">
               {tpl.defaultPorts.map((p) => (
-                <span
+                <div
                   key={p.name}
-                  className="inline-flex items-center gap-1.5 rounded border border-slate-200 bg-slate-50 px-1.5 py-1 font-mono text-[11px] text-slate-700"
+                  className="flex min-w-[74px] flex-col items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-center font-mono text-[11px] font-semibold text-slate-800"
                 >
                   <PortIcon
                     portType={p.portType}
@@ -215,7 +217,7 @@ export function DeviceTypesClient({
                     size="sm"
                   />
                   <span>{p.name}</span>
-                </span>
+                </div>
               ))}
             </div>
           </div>

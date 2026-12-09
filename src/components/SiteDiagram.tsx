@@ -444,11 +444,14 @@ export function SiteDiagram({
                     {formatEquipmentType(eq.type)}
                   </span>
                 </div>
-                <div className="space-y-1.5">
+                <div className="flex flex-wrap gap-2">
                   {eq.ports.map((port) => {
                     const strandId = port.connection?.strand?.id;
                     const portHighlighted =
                       strandId !== undefined && hoveredStrandIds.has(strandId);
+                    const dotColor =
+                      port.connection?.strand?.splicedToColorHex ??
+                      port.connection?.strand?.colorHex;
                     return (
                       <button
                         key={port.id}
@@ -464,30 +467,37 @@ export function SiteDiagram({
                         onClick={() =>
                           onTracePort(port.id, `${eq.name} : ${port.name}`)
                         }
-                        className={`w-full flex items-center justify-between gap-2 rounded border px-2.5 py-1.5 text-left text-xs transition ${
+                        className={`flex min-w-[96px] flex-col items-center gap-1 rounded-lg border px-2.5 py-2 text-center text-xs transition ${
                           portHighlighted
                             ? "border-blue-500 bg-blue-50 ring-2 ring-blue-400"
                             : "border-slate-200 bg-white hover:border-blue-400"
                         }`}
                       >
-                        <span className="inline-flex items-center gap-1.5 font-mono font-semibold text-slate-800">
-                          <PortIcon
-                            portType={port.portType}
-                            colorHex={port.colorHex}
-                            connected={Boolean(port.connection)}
-                            size="sm"
-                          />
-                          <span>{port.name}</span>
+                        <PortIcon
+                          portType={port.portType}
+                          colorHex={port.colorHex}
+                          connected={Boolean(port.connection)}
+                          size="sm"
+                        />
+                        <span className="font-mono font-bold text-slate-800">
+                          {port.name}
                         </span>
                         {port.connection ? (
-                          <span className="inline-flex items-center gap-1 truncate text-[11px] font-medium text-emerald-700">
-                            <Plug className="h-3 w-3 shrink-0" />
+                          <span className="inline-flex max-w-[130px] items-center gap-1 truncate text-[10px] font-medium text-emerald-700">
+                            {dotColor ? (
+                              <span
+                                className="h-2 w-2 shrink-0 rounded-full border border-slate-400"
+                                style={{ backgroundColor: dotColor }}
+                              />
+                            ) : (
+                              <Plug className="h-2.5 w-2.5 shrink-0" />
+                            )}
                             <span className="truncate">
                               {port.connection.summary}
                             </span>
                           </span>
                         ) : (
-                          <span className="text-[11px] text-slate-400">free</span>
+                          <span className="text-[10px] text-slate-400">Free</span>
                         )}
                       </button>
                     );

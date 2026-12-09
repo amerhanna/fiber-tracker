@@ -199,3 +199,56 @@ export function PortIcon({
     </span>
   );
 }
+
+export function PortColorSelect({
+  id,
+  ariaLabel,
+  value,
+  onChange,
+  defaultLabel = "Color: Default",
+  className = "",
+}: {
+  id?: string;
+  ariaLabel?: string;
+  value: string;
+  onChange: (hex: string) => void;
+  defaultLabel?: string;
+  className?: string;
+}) {
+  const isPreset = PORT_COLOR_PRESETS.some((p) => p.hex === value);
+  return (
+    <div className={`inline-flex items-center gap-1.5 ${className}`}>
+      <span
+        className="h-3.5 w-3.5 shrink-0 rounded-full border border-slate-300"
+        style={{ backgroundColor: value || "#f8fafc" }}
+        aria-hidden="true"
+      />
+      <select
+        id={id}
+        aria-label={ariaLabel}
+        value={isPreset ? value : "__custom"}
+        onChange={(e) => {
+          if (e.target.value !== "__custom") onChange(e.target.value);
+        }}
+        className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+      >
+        {PORT_COLOR_PRESETS.map((c) => (
+          <option key={c.label} value={c.hex}>
+            {c.hex ? c.label : defaultLabel}
+          </option>
+        ))}
+        {!isPreset && value ? (
+          <option value="__custom">Custom ({value})</option>
+        ) : null}
+      </select>
+      <input
+        type="color"
+        aria-label={ariaLabel ? `${ariaLabel} custom picker` : "Custom port color"}
+        value={value || "#2563eb"}
+        onChange={(e) => onChange(e.target.value)}
+        title="Pick custom color"
+        className="h-6 w-6 cursor-pointer rounded border border-slate-300 bg-white p-0.5"
+      />
+    </div>
+  );
+}

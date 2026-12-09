@@ -3,7 +3,7 @@
 import { Plus, Trash2 } from "lucide-react";
 import { portTypes } from "@/db/schema";
 import { formatPortType } from "@/lib/colors";
-import { PORT_COLOR_PRESETS, PortIcon } from "./PortIcon";
+import { PortColorSelect, PortIcon } from "./PortIcon";
 
 export interface PortGroupRow {
   id: string;
@@ -298,23 +298,12 @@ export function PortBuilder({
                     </option>
                   ))}
                 </select>
-                <label htmlFor={`pg-color-${g.id}`} className="sr-only">
-                  Port color for group {idx + 1}
-                </label>
-                <select
+                <PortColorSelect
                   id={`pg-color-${g.id}`}
+                  ariaLabel={`Port color for group ${idx + 1}`}
                   value={g.colorHex ?? ""}
-                  onChange={(e) =>
-                    updateGroup(g.id, { colorHex: e.target.value })
-                  }
-                  className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
-                >
-                  {PORT_COLOR_PRESETS.map((c) => (
-                    <option key={c.label} value={c.hex}>
-                      {c.hex ? `Color: ${c.label}` : "Color: Default"}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(hex) => updateGroup(g.id, { colorHex: hex })}
+                />
                 {groups.length > 1 ? (
                   <button
                     type="button"
@@ -408,11 +397,11 @@ export function PortBuilder({
       </div>
 
       {expanded.length > 0 ? (
-        <div className="flex flex-wrap gap-1.5 pt-1">
+        <div className="flex flex-wrap gap-2 pt-1">
           {expanded.slice(0, 16).map((p) => (
             <span
               key={p.name}
-              className="inline-flex items-center gap-1.5 rounded border border-slate-200 bg-white px-1.5 py-1 font-mono text-[10px] text-slate-700"
+              className="inline-flex min-w-[68px] flex-col items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-center font-mono text-[10px] text-slate-700"
             >
               <PortIcon portType={p.portType} colorHex={p.colorHex} size="sm" />
               <span>{p.name}</span>

@@ -16,7 +16,7 @@ import {
   portDefsToGroups,
   PortGroupRow,
 } from "./PortBuilder";
-import { PORT_COLOR_PRESETS, PortIcon } from "./PortIcon";
+import { PortColorSelect, PortIcon } from "./PortIcon";
 import { TraceModal } from "./TraceModal";
 
 interface EquipmentPortRow {
@@ -612,22 +612,16 @@ export function EquipmentClient({
                         </option>
                       ))}
                     </select>
-                    <select
-                      aria-label={`Port color for ${p.name}`}
+                    <PortColorSelect
+                      ariaLabel={`Port color for ${p.name}`}
                       value={p.colorHex ?? ""}
-                      onChange={(e) =>
+                      onChange={(hex) =>
                         handleUpdatePort(p.id, {
-                          colorHex: e.target.value || null,
+                          colorHex: hex || null,
                         })
                       }
-                      className="rounded border border-slate-200 px-2 py-1 text-xs"
-                    >
-                      {PORT_COLOR_PRESETS.map((c) => (
-                        <option key={c.label} value={c.hex}>
-                          {c.hex ? c.label : "Default color"}
-                        </option>
-                      ))}
-                    </select>
+                      defaultLabel="Default color"
+                    />
                     <button
                       type="button"
                       onClick={() => handleDeletePort(p.id)}
@@ -660,18 +654,12 @@ export function EquipmentClient({
                     </option>
                   ))}
                 </select>
-                <select
-                  aria-label="New port color"
+                <PortColorSelect
+                  ariaLabel="New port color"
                   value={addPortColorHex}
-                  onChange={(e) => setAddPortColorHex(e.target.value)}
-                  className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
-                >
-                  {PORT_COLOR_PRESETS.map((c) => (
-                    <option key={c.label} value={c.hex}>
-                      {c.hex ? c.label : "Default color"}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setAddPortColorHex}
+                  defaultLabel="Default color"
+                />
                 <button
                   type="button"
                   onClick={handleAddPortToEditing}

@@ -28,7 +28,7 @@ import {
   PortGroupRow,
 } from "./PortBuilder";
 import { SiteDetailData, SiteDiagram } from "./SiteDiagram";
-import { PORT_COLOR_PRESETS, PortIcon } from "./PortIcon";
+import { PortColorSelect, PortIcon } from "./PortIcon";
 import { TraceModal } from "./TraceModal";
 
 export function SiteDetailClient({
@@ -1456,250 +1456,193 @@ export function SiteDetailClient({
                       </div>
                     </div>
 
-                    <div className="mt-3 overflow-x-auto">
-                      <table className="w-full text-left text-xs">
-                        <caption className="sr-only">
-                          Ports for {eq.name}
-                        </caption>
-                        <thead>
-                          <tr className="border-b border-slate-200 text-slate-500">
-                            <th scope="col" className="py-2 pr-2 w-8">
-                              <span className="sr-only">Select</span>
-                            </th>
-                            <th scope="col" className="py-2 pr-3 font-medium">
-                              Port
-                            </th>
-                            <th scope="col" className="py-2 px-3 font-medium">
-                              Type
-                            </th>
-                            <th scope="col" className="py-2 px-3 font-medium">
-                              Connected To
-                            </th>
-                            <th
-                              scope="col"
-                              className="py-2 pl-3 text-right font-medium"
-                            >
-                              Actions
-                            </th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-100">
-                          {eq.ports.map((port) => {
-                            const connStrandId = port.connection?.strand?.id;
-                            const portHighlighted =
-                              connStrandId !== undefined &&
-                              hoveredStrandIds.has(connStrandId);
-                            return (
-                              <tr
-                                key={port.id}
-                                onMouseEnter={() => {
-                                  if (connStrandId !== undefined)
-                                    hoverStrand(connStrandId);
-                                }}
-                                onMouseLeave={clearHover}
-                                className={
-                                  portHighlighted
-                                    ? "bg-blue-50 transition"
-                                    : "transition"
-                                }
-                              >
-                                <td className="py-2 pr-2">
-                                  {!port.connection ? (
-                                    <input
-                                      type="checkbox"
-                                      aria-label={`Select ${eq.name} ${port.name}`}
-                                      checked={selectedPorts.includes(port.id)}
-                                      onChange={() =>
-                                        togglePortSelection(port.id)
-                                      }
-                                      className="rounded border-slate-300"
-                                    />
-                                  ) : null}
-                                </td>
-                                <th
-                                  scope="row"
-                                  className="py-2 pr-3 font-mono font-semibold text-slate-900"
-                                >
-                                  {port.name}
-                                </th>
-                                <td className="py-2 px-3">
-                                  <PortIcon
-                                    portType={port.portType}
-                                    colorHex={port.colorHex}
-                                    connected={Boolean(port.connection)}
-                                    size="sm"
-                                  />
-                                </td>
-                                <td className="py-2 px-3">
-                                  {port.connection ? (
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        setTraceTarget({
-                                          type: "port",
-                                          id: port.id,
-                                          label: `${eq.name} : ${port.name}`,
-                                        })
-                                      }
-                                      title="Click to trace this connection"
-                                      className="text-left rounded transition hover:opacity-85 cursor-pointer"
-                                    >
-                                      {port.connection.kind === "strand" &&
-                                      port.connection.strand ? (
-                                        <span
-                                          className={`inline-block rounded transition ${
-                                            portHighlighted
-                                              ? "ring-2 ring-blue-500"
-                                              : ""
-                                          }`}
-                                        >
-                                          <FiberBadge
-                                            cableName={
-                                              port.connection.strand.cableName
-                                            }
-                                            strandLabel={
-                                              port.connection.strand.label
-                                            }
-                                            colorHex={
-                                              port.connection.strand.colorHex
-                                            }
-                                            splicedToLabel={
-                                              port.connection.strand
-                                                .splicedToLabel
-                                            }
-                                            splicedToColorHex={
-                                              port.connection.strand
-                                                .splicedToColorHex
-                                            }
-                                            compact
-                                          />
-                                        </span>
-                                      ) : port.connection.kind === "external" ? (
-                                        <span className="inline-flex items-center rounded-md bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-xs font-medium text-emerald-800">
-                                          {port.connection.externalText}
-                                        </span>
-                                      ) : (
-                                        <span className="inline-flex items-center rounded-md bg-blue-50 border border-blue-200 px-2 py-0.5 font-mono text-xs font-medium text-blue-800">
-                                          {port.connection.summary}
-                                        </span>
-                                      )}
-                                    </button>
-                                  ) : (
-                                    <span className="text-slate-400">
-                                      Unconnected
-                                    </span>
-                                  )}
-                                </td>
-                              <td className="py-2 pl-3 text-right">
-                                <div className="inline-flex items-center gap-1.5">
-                                  {port.connection ? (
-                                    <>
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          setTraceTarget({
-                                            type: "port",
-                                            id: port.id,
-                                            label: `${eq.name} : ${port.name}`,
-                                          })
-                                        }
-                                        className="inline-flex items-center gap-1 rounded border border-slate-200 px-2 py-1 text-[11px] font-medium text-slate-700 hover:border-blue-300 hover:text-blue-700"
-                                      >
-                                        <Route className="h-3 w-3" /> Trace
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          handleDisconnect(port.connection!.id)
-                                        }
-                                        aria-label={`Disconnect ${eq.name} ${port.name}`}
-                                        className="inline-flex items-center gap-1 rounded border border-slate-200 px-2 py-1 text-[11px] font-medium text-red-600 hover:bg-red-50"
-                                      >
-                                        <Unplug className="h-3 w-3" /> Unplug
-                                      </button>
-                                    </>
-                                  ) : (
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setModalError(null);
-                                        setConnKind(
-                                          port.portType === "fiber" ||
-                                            port.portType === "direct_fiber" ||
-                                            port.portType === "fiber_pair" ||
-                                            port.portType === "sfp"
-                                            ? "strand"
-                                            : availableCablesHere.length > 0
-                                            ? "cable"
-                                            : "port"
-                                        );
-                                        setConnStrandId(
-                                          String(
-                                            availableStrandsHere[0]?.id ?? ""
-                                          )
-                                        );
-                                        setConnCableId(
-                                          String(
-                                            availableCablesHere[0]?.id ?? ""
-                                          )
-                                        );
-                                        const firstOtherPort =
-                                          freePortsHere.find(
-                                            (fp) => fp.id !== port.id
-                                          );
-                                        setConnPortBId(
-                                          String(firstOtherPort?.id ?? "")
-                                        );
-                                        setConnLabel("");
-                                        setConnectPort({
-                                          id: port.id,
-                                          equipmentName: eq.name,
-                                          portName: port.name,
-                                        });
-                                      }}
-                                      className="inline-flex items-center gap-1 rounded bg-blue-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-blue-700"
-                                    >
-                                      Connect
-                                    </button>
-                                  )}
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setModalError(null);
-                                      setEditingPort({
-                                        id: port.id,
-                                        name: port.name,
-                                        portType:
-                                          port.portType as (typeof portTypes)[number],
-                                        colorHex: port.colorHex ?? "",
-                                        equipmentName: eq.name,
-                                      });
-                                    }}
-                                    aria-label={`Edit port ${eq.name} ${port.name}`}
-                                    className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-                                  >
-                                    <Pencil className="h-3 w-3" />
-                                  </button>
+                    {/* Visual Faceplate Port Tiles matching Equipment View */}
+                    <div className="mt-3 flex flex-wrap gap-3">
+                      {eq.ports.map((port) => {
+                        const connStrandId = port.connection?.strand?.id;
+                        const portHighlighted =
+                          connStrandId !== undefined &&
+                          hoveredStrandIds.has(connStrandId);
+                        const dotColor =
+                          port.connection?.strand?.splicedToColorHex ??
+                          port.connection?.strand?.colorHex;
+                        return (
+                          <div
+                            key={port.id}
+                            onMouseEnter={() => {
+                              if (connStrandId !== undefined)
+                                hoverStrand(connStrandId);
+                            }}
+                            onMouseLeave={clearHover}
+                            className={`flex min-w-[132px] flex-col justify-between rounded-lg border px-2.5 py-2 transition ${
+                              portHighlighted
+                                ? "border-blue-500 bg-blue-50 ring-2 ring-blue-400"
+                                : port.connection
+                                ? "border-slate-200 bg-slate-50"
+                                : "border-dashed border-slate-200 bg-white"
+                            }`}
+                          >
+                            {/* Top utility row: select checkbox (free) + edit/delete */}
+                            <div className="flex items-center justify-between gap-2 pb-1">
+                              {!port.connection ? (
+                                <input
+                                  type="checkbox"
+                                  aria-label={`Select ${eq.name} ${port.name}`}
+                                  checked={selectedPorts.includes(port.id)}
+                                  onChange={() => togglePortSelection(port.id)}
+                                  className="rounded border-slate-300"
+                                />
+                              ) : (
+                                <span className="w-3.5" aria-hidden="true" />
+                              )}
+                              <div className="inline-flex items-center gap-0.5">
+                                {port.connection ? (
                                   <button
                                     type="button"
                                     onClick={() =>
-                                      handleDeletePort(
-                                        port.id,
-                                        `${eq.name} : ${port.name}`
-                                      )
+                                      handleDisconnect(port.connection!.id)
                                     }
-                                    aria-label={`Delete port ${eq.name} ${port.name}`}
-                                    className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                                    aria-label={`Disconnect ${eq.name} ${port.name}`}
+                                    title="Unplug"
+                                    className="rounded p-1 text-red-500 hover:bg-red-50"
                                   >
-                                    <Trash2 className="h-3 w-3" />
+                                    <Unplug className="h-3 w-3" />
                                   </button>
-                                </div>
-                              </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
+                                ) : null}
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setModalError(null);
+                                    setEditingPort({
+                                      id: port.id,
+                                      name: port.name,
+                                      portType:
+                                        port.portType as (typeof portTypes)[number],
+                                      colorHex: port.colorHex ?? "",
+                                      equipmentName: eq.name,
+                                    });
+                                  }}
+                                  aria-label={`Edit port ${eq.name} ${port.name}`}
+                                  className="rounded p-1 text-slate-400 hover:bg-slate-200/70 hover:text-slate-700"
+                                >
+                                  <Pencil className="h-3 w-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleDeletePort(
+                                      port.id,
+                                      `${eq.name} : ${port.name}`
+                                    )
+                                  }
+                                  aria-label={`Delete port ${eq.name} ${port.name}`}
+                                  className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                                >
+                                  <Trash2 className="h-3 w-3" />
+                                </button>
+                              </div>
+                            </div>
+
+                            {/* Center port icon + port name under it + connected cable label */}
+                            {port.connection ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setTraceTarget({
+                                    type: "port",
+                                    id: port.id,
+                                    label: `${eq.name} : ${port.name}`,
+                                  })
+                                }
+                                title={`Click to trace ${eq.name} : ${port.name}`}
+                                className="flex flex-col items-center gap-1 rounded py-1 text-center transition hover:bg-blue-50/70 cursor-pointer"
+                              >
+                                <PortIcon
+                                  portType={port.portType}
+                                  colorHex={port.colorHex}
+                                  connected
+                                />
+                                <span className="font-mono text-xs font-bold text-slate-900">
+                                  {port.name}
+                                </span>
+                                {port.connection.kind === "strand" &&
+                                port.connection.strand ? (
+                                  <span className="inline-flex max-w-[170px] items-center gap-1 text-[11px] font-medium text-emerald-700">
+                                    <span
+                                      className="h-2.5 w-2.5 shrink-0 rounded-full border border-slate-400"
+                                      style={{
+                                        backgroundColor:
+                                          dotColor ?? "#64748b",
+                                      }}
+                                    />
+                                    <span className="truncate">
+                                      {port.connection.summary}
+                                    </span>
+                                  </span>
+                                ) : port.connection.kind === "external" ? (
+                                  <span className="max-w-[170px] truncate rounded bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 text-[11px] font-medium text-emerald-800">
+                                    {port.connection.externalText}
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex max-w-[170px] items-center gap-1 text-[11px] font-medium text-blue-700">
+                                    <Route className="h-3 w-3 shrink-0" />
+                                    <span className="truncate">
+                                      {port.connection.summary}
+                                    </span>
+                                  </span>
+                                )}
+                              </button>
+                            ) : (
+                              <div className="flex flex-col items-center gap-1.5 py-1 text-center">
+                                <PortIcon
+                                  portType={port.portType}
+                                  colorHex={port.colorHex}
+                                />
+                                <span className="font-mono text-xs font-bold text-slate-900">
+                                  {port.name}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setModalError(null);
+                                    setConnKind(
+                                      port.portType === "fiber" ||
+                                        port.portType === "direct_fiber" ||
+                                        port.portType === "fiber_pair" ||
+                                        port.portType === "sfp"
+                                        ? "strand"
+                                        : availableCablesHere.length > 0
+                                        ? "cable"
+                                        : "port"
+                                    );
+                                    setConnStrandId(
+                                      String(availableStrandsHere[0]?.id ?? "")
+                                    );
+                                    setConnCableId(
+                                      String(availableCablesHere[0]?.id ?? "")
+                                    );
+                                    const firstOtherPort = freePortsHere.find(
+                                      (fp) => fp.id !== port.id
+                                    );
+                                    setConnPortBId(
+                                      String(firstOtherPort?.id ?? "")
+                                    );
+                                    setConnLabel("");
+                                    setConnectPort({
+                                      id: port.id,
+                                      equipmentName: eq.name,
+                                      portName: port.name,
+                                    });
+                                  }}
+                                  className="rounded bg-blue-600 px-2.5 py-0.5 text-[11px] font-semibold text-white hover:bg-blue-700"
+                                >
+                                  Connect
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
                 ))}
@@ -2537,23 +2480,18 @@ export function SiteDetailClient({
               >
                 Port Color (optional)
               </label>
-              <select
+              <PortColorSelect
                 id="edit-port-color"
+                ariaLabel="Port Color"
                 value={editingPort.colorHex}
-                onChange={(e) =>
+                onChange={(hex) =>
                   setEditingPort({
                     ...editingPort,
-                    colorHex: e.target.value,
+                    colorHex: hex,
                   })
                 }
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              >
-                {PORT_COLOR_PRESETS.map((c) => (
-                  <option key={c.label} value={c.hex}>
-                    {c.hex ? c.label : "Default (no color)"}
-                  </option>
-                ))}
-              </select>
+                defaultLabel="Default (no color)"
+              />
             </div>
             <div className="flex justify-end gap-2">
               <button
