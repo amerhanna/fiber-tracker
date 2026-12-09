@@ -8,8 +8,7 @@ import {
   ArrowLeft,
   ArrowRight,
   Cable,
-  CornerDownLeft,
-  CornerDownRight,
+  ChevronRight,
   Cpu,
   GitMerge,
   MapPin,
@@ -525,18 +524,16 @@ function SnakeHopSequence({
     );
   }
 
-  // Chunk hops into fixed-capacity rows for deterministic L->R / R<-L snake flow
+  // Chunk hops into fixed-capacity rows, all flowing left-to-right with wrap-back connectors
   const rows: TraceHop[][] = [];
   for (let i = 0; i < hops.length; i += cols) {
     rows.push(hops.slice(i, i + cols));
   }
 
   return (
-    <div ref={containerRef} className="space-y-1.5">
+    <div ref={containerRef} className="space-y-1">
       {rows.map((rowHops, rowIdx) => {
-        const isReversed = rowIdx % 2 === 1;
-        const visualHops = isReversed ? [...rowHops].reverse() : rowHops;
-        const groups = groupRowItems(visualHops);
+        const groups = groupRowItems(rowHops);
         const firstHopInRow = rowHops[0];
         const lastHopInRow = rowHops[rowHops.length - 1];
         const prevRowLastHop =
@@ -557,22 +554,14 @@ function SnakeHopSequence({
             lastHopInRow.siteId === nextRowFirstHop.siteId
         );
 
-        const FlowArrow = isReversed ? ArrowLeft : ArrowRight;
-
         return (
           <div key={rowIdx} className="flex flex-col">
-            <div
-              className={`flex flex-nowrap items-stretch gap-1.5 ${
-                isReversed ? "justify-end" : "justify-start"
-              }`}
-            >
+            <div className="flex flex-nowrap items-stretch justify-start gap-1.5">
               {groups.map((group, gIdx) => {
                 const isFirstGroup = gIdx === 0;
                 const isLastGroup = gIdx === groups.length - 1;
                 const showContBadge =
-                  group.type === "site" &&
-                  ((!isReversed && isFirstGroup && continuesFromPrev) ||
-                    (isReversed && isLastGroup && continuesFromPrev));
+                  group.type === "site" && isFirstGroup && continuesFromPrev;
 
                 return (
                   <div key={gIdx} className="flex items-center gap-1.5">
@@ -596,11 +585,9 @@ function SnakeHopSequence({
                               cont.
                             </span>
                           ) : null}
-                          {((!isReversed && isLastGroup && continuesToNext) ||
-                            (isReversed && isFirstGroup && continuesToNext)) &&
-                          !showContBadge ? (
+                          {isLastGroup && continuesToNext && !showContBadge ? (
                             <span className="text-[10px] font-medium text-slate-400">
-                              ↘ next row
+                              cont. ↴
                             </span>
                           ) : null}
                         </div>
@@ -609,7 +596,7 @@ function SnakeHopSequence({
                             <div key={hIdx} className="flex items-center gap-1.5">
                               <HopCard hop={hop} onClose={onClose} compactWidth />
                               {hIdx < group.hops.length - 1 ? (
-                                <FlowArrow
+                                <ArrowRight
                                   className="h-4 w-4 shrink-0 text-slate-400"
                                   aria-hidden="true"
                                 />
@@ -621,7 +608,7 @@ function SnakeHopSequence({
                     )}
 
                     {gIdx < groups.length - 1 ? (
-                      <FlowArrow
+                      <ArrowRight
                         className="h-4 w-4 shrink-0 text-slate-400"
                         aria-hidden="true"
                       />
@@ -633,21 +620,16 @@ function SnakeHopSequence({
 
             {rowIdx < rows.length - 1 ? (
               <div
-                className={`flex py-0.5 text-slate-400 ${
-                  isReversed ? "justify-start pl-16" : "justify-end pr-16"
-                }`}
+                className="relative mx-10 my-0.5 h-8"
+                aria-hidden="true"
               >
-                {isReversed ? (
-                  <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-medium text-slate-500">
-                    <CornerDownRight className="h-3.5 w-3.5 text-blue-500" />
-                    <span>next row</span>
-                  </span>
-                ) : (
-                  <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-medium text-slate-500">
-                    <span>loop</span>
-                    <CornerDownLeft className="h-3.5 w-3.5 text-blue-500" />
-                  </span>
-                )}
+                <span className="absolute right-0 top-0 h-4 w-4 rounded-br-lg border-b-2 border-r-2 border-blue-300" />
+                <span className="absolute left-4 right-4 top-[14px] h-[2px] bg-blue-300" />
+                <span className="absolute left-1/2 top-[15px] inline-flex -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-blue-200 bg-white px-1.5 py-0.5 text-blue-500 shadow-2xs">
+                  <ArrowLeft className="h-3 w-3" />
+                </span>
+                <span className="absolute left-0 top-[14px] h-4 w-4 rounded-l-lg border-y-2 border-l-2 border-blue-300" />
+                <ChevronRight className="absolute left-3 top-[29px] h-3.5 w-3.5 -translate-y-1/2 text-blue-500 stroke-[2.5]" />
               </div>
             ) : null}
           </div>
@@ -705,7 +687,7 @@ export function TraceModal({ target, onClose }: TraceModalProps) {
       open={Boolean(target)}
       onClose={onClose}
       title={target ? `Signal Path Trace: ${target.label}` : "Signal Path Trace"}
-      subtitle="Flows left-to-right then right-to-left per row with same-site hops grouped. Splitters stop the trace and summarize each port's furthest endpoint."
+      subtitle="Flows left-to-right across rows with same-site hops grouped. Splitters stop the trace and summarize each port's furthest endpoint."
       maxWidthClass="max-w-5xl"
     >
       {loading ? (
