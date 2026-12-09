@@ -1,0 +1,14 @@
+{
+  "watch": [
+    "src",
+    "package.json",
+    "drizzle.config.ts",
+    "next.config.ts",
+    "tsconfig.json",
+    "Dockerfile"
+  ],
+  "docs": [
+    "PROJECT_STRUCTURE.md",
+    "README.md"
+  ]
+}

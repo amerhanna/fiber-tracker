@@ -15,3 +15,12 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
 
 <!-- END:nextjs-agent-upgrade -->
+
+<!-- project-docs:regen -->
+## Project documentation
+
+- **Before starting any task**, read `PROJECT_STRUCTURE.md` for the architecture, then run `pnpm docs:check` to see whether it is current.
+- **If the check reports STALE**, or your change adds, removes or renames modules, dependencies, scripts, entry points or architectural boundaries, regenerate the docs **before you finish the task** by following the `project-structure-docs` skill at `C:\Users\AmerH\.gemini\config\skills\project-structure-docs\SKILL.md`.
+- Regeneration means: re-investigate the changed areas, update `PROJECT_STRUCTURE.md`, the facts in `README.md`, and any affected documentation in `docs/` (if present), then run `python scripts/project_docs.py stamp --bump minor` (or `--bump patch` / `--bump major`) and confirm `pnpm docs:check` exits `0`. Never edit the Doc Version / Last Updated / Architecture Hash lines by hand.
+- Watched paths (changing these makes the docs stale): `src`, `package.json`, `drizzle.config.ts`, `next.config.ts`, `tsconfig.json`, `Dockerfile`.
+<!-- /project-docs:regen -->

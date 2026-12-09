@@ -1,36 +1,56 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Fiber Tracker
+
+ISP fiber-optic network topology, splice-box, and equipment port manager. Track clusters, sites, multi-strand cables, fusion splices, device port connections, and end-to-end optical/copper trace paths.
+
+> **Doc Version:** 1.0.0
+> **Last Updated:** 2026-12-09 23:52 (+02:00)
+> **Architecture Hash:** `sha256:1442ce07727e8485`
+
+See [PROJECT_STRUCTURE.md](PROJECT_STRUCTURE.md) for the full architecture map, module boundaries, and extension recipes.
+
+## Built With
+
+- **Framework**: Next.js 16 (App Router, Turbopack), React 19, TypeScript, Tailwind CSS 4
+- **Database**: MySQL + Drizzle ORM (`mysql2`, `drizzle-kit`)
+- **Auth & Validation**: `jose` (JWT session cookies), Node `scrypt`, `zod`
+- **Testing & Tooling**: Vitest, ESLint, `pnpm`, Docker
 
 ## Getting Started
 
-First, run the development server:
+1. Install dependencies:
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+pnpm install
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+2. Copy `.env.example` to `.env` and set your MySQL connection string and session secret:
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+```bash
+cp .env.example .env
+```
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+3. Create the database, push the Drizzle schema, and seed the starter topology and admin user (`admin` / `admin123`):
 
-## Learn More
+```bash
+pnpm db:setup
+```
 
-To learn more about Next.js, take a look at the following resources:
+4. Run the development server:
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+```bash
+pnpm dev
+```
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+Open [http://localhost:3000](http://localhost:3000) and sign in on `/login`.
 
-## Deploy on Vercel
+## Scripts
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- `pnpm dev` — start the Next.js development server
+- `pnpm build` / `pnpm start` — build and run the production server
+- `pnpm test` — run Vitest unit tests (`src/lib/__tests__/topology-rules.test.ts`)
+- `pnpm lint` — run ESLint
+- `pnpm db:setup` — create the MySQL database, push schema, and run `src/db/seed.ts`
+- `pnpm db:push` — push Drizzle schema changes to MySQL
+- `pnpm db:seed` — run `src/db/seed.ts`
+- `npx tsx src/db/migrate-patch.ts` — apply non-destructive schema upgrades to an existing DB
+- `pnpm docs:check` — verify `PROJECT_STRUCTURE.md` and `README.md` are up to date with the codebase
