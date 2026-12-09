@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { jsonError, parseId, requireApiSession } from "@/lib/api-helpers";
 import { loadTopologyGraph } from "@/lib/topology-db";
-import { traceGraphFromStart } from "@/lib/topology-rules";
+import { traceFromStart } from "@/lib/topology-rules";
 
 export async function GET(req: NextRequest) {
   const auth = await requireApiSession();
@@ -23,7 +23,7 @@ export async function GET(req: NextRequest) {
   }
 
   const graph = await loadTopologyGraph();
-  const result = traceGraphFromStart(
+  const hops = traceFromStart(
     graph,
     portId
       ? { type: "port", id: portId }
@@ -32,5 +32,5 @@ export async function GET(req: NextRequest) {
       : { type: "cable", id: cableId! }
   );
 
-  return NextResponse.json(result);
+  return NextResponse.json({ hops });
 }

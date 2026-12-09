@@ -3,7 +3,6 @@ import {
   buildAllStrandPaths,
   TopologyGraph,
   traceFromStart,
-  traceGraphFromStart,
   validateBulkPigtailNames,
   validateCableSameCluster,
   validateConnectionPlacement,
@@ -440,9 +439,14 @@ describe("topology-rules", () => {
     ]);
   });
 
-  it("traces optical splitters downstream from input and upstream from an output without crossing outputs", () => {
+  it("stops traces at optical splitters and summarizes each port's furthest endpoint", () => {
     const graph: TopologyGraph = {
-      sites: new Map([[1, { id: 1, name: "3-root" }]]),
+      sites: new Map([
+        [1, { id: 1, name: "3-root" }],
+        [2, { id: 2, name: "2-roof" }],
+        [3, { id: 3, name: "5-roof" }],
+        [4, { id: 4, name: "6-roof" }],
+      ]),
       cables: new Map([
         [10, { id: 10, name: "A", category: "fiber", siteAId: 1, siteBId: 2 }],
         [11, { id: 11, name: "B", category: "fiber", siteAId: 1, siteBId: 3 }],
@@ -462,6 +466,7 @@ describe("topology-rules", () => {
         [100, { id: 100, equipmentId: 1, name: "in", portType: "direct_fiber" }],
         [101, { id: 101, equipmentId: 1, name: "out1", portType: "direct_fiber" }],
         [102, { id: 102, equipmentId: 1, name: "out2", portType: "direct_fiber" }],
+        [103, { id: 103, equipmentId: 1, name: "out3", portType: "direct_fiber" }],
       ]),
       connections: [
         {
@@ -500,22 +505,35 @@ describe("topology-rules", () => {
       ],
     };
 
-    // Downstream from input fans out to out1 and out2
+    // Tracing from input shows upstream path into splitter1 summary box (out1, out2, out3)
     const downHops = traceFromStart(graph, { type: "port", id: 100 });
-    const downTitles = downHops.map((h) => h.title);
-    expect(downTitles).toContain("splitter1 : in");
-    expect(downTitles).toContain("splitter1 : out1");
-    expect(downTitles).toContain("splitter1 : out2");
-    expect(downTitles).toContain("B — red");
-    expect(downTitles).toContain("C — yellow");
+    expect(downHops.map((h) => h.title)).toEqual([
+      "Terminates at 2-roof",
+      "A — blue",
+      "splitter1",
+    ]);
+    const inSplitter = downHops[2];
+    expect(inSplitter.kind).toBe("splitter");
+    expect(inSplitter.portName).toBe("in");
+    expect(inSplitter.splitterPorts).toMatchObject([
+      { portName: "out1", role: "output", connected: true, endpointTitle: "Terminates at 5-roof" },
+      { portName: "out2", role: "output", connected: true, endpointTitle: "Terminates at 6-roof" },
+      { portName: "out3", role: "output", connected: false },
+    ]);
 
-    // Upstream from out1 goes through in -> A-blue, NOT to out2
+    // Tracing from out1 stops at splitter1 showing only input's furthest endpoint (NOT out2/out3)
     const upHops = traceFromStart(graph, { type: "port", id: 101 });
-    const upTitles = upHops.map((h) => h.title);
-    expect(upTitles).toContain("splitter1 : out1");
-    expect(upTitles).toContain("splitter1 : in");
-    expect(upTitles).toContain("A — blue");
-    expect(upTitles).not.toContain("splitter1 : out2");
+    expect(upHops.map((h) => h.title)).toEqual([
+      "Terminates at 5-roof",
+      "B — red",
+      "splitter1",
+    ]);
+    const outSplitter = upHops[2];
+    expect(outSplitter.kind).toBe("splitter");
+    expect(outSplitter.portName).toBe("out1");
+    expect(outSplitter.splitterPorts).toMatchObject([
+      { portName: "in", role: "input", connected: true, endpointTitle: "Terminates at 2-roof" },
+    ]);
   });
 
   it("enforces same-cluster cable constraint and blocks site moves with cross-cluster cables", () => {
@@ -581,7 +599,7 @@ describe("topology-rules", () => {
     ).toContain("already exists at this site");
   });
 
-  it("builds a branched trace tree for cascaded splitters and marks inter-site hops", () => {
+  it("stops at cascaded splitters without expanding secondary splitters and marks inter-site hops", () => {
     const graph: TopologyGraph = {
       sites: new Map([
         [1, { id: 1, name: "olt-pop" }],
@@ -602,7 +620,10 @@ describe("topology-rules", () => {
         [3, { id: 3, cableId: 14, label: "pt-drop", colorHex: "#e2e8f0" }],
         [4, { id: 4, cableId: 15, label: "green", colorHex: "#16a34a" }],
       ]),
-      spliceBoxes: new Map([[1, { id: 1, siteId: 2, name: "hub-box" }]]),
+      spliceBoxes: new Map([
+        [1, { id: 1, siteId: 2, name: "hub-box" }],
+        [2, { id: 2, siteId: 3, name: "edge-box" }],
+      ]),
       splices: [
         { id: 1, spliceBoxId: 1, strandAId: 1, strandBId: 2, tray: "1" },
         { id: 2, spliceBoxId: 1, strandAId: 3, strandBId: 4, tray: "2" },
@@ -611,15 +632,15 @@ describe("topology-rules", () => {
         [1, { id: 1, siteId: 2, name: "splitter-1", type: "splitter" }],
         [2, { id: 2, siteId: 2, name: "splitter-2", type: "splitter" }],
         [3, { id: 3, siteId: 2, name: "ont-local", type: "ont" }],
-        [4, { id: 4, siteId: 2, name: "ont-sub", type: "ont" }],
+        [4, { id: 4, siteId: 3, name: "ont-edge", type: "ont" }],
       ]),
       ports: new Map([
         [100, { id: 100, equipmentId: 1, name: "in", portType: "direct_fiber" }],
         [101, { id: 101, equipmentId: 1, name: "out1", portType: "direct_fiber" }],
         [102, { id: 102, equipmentId: 1, name: "out2", portType: "direct_fiber" }],
+        [103, { id: 103, equipmentId: 1, name: "out3", portType: "direct_fiber" }],
         [200, { id: 200, equipmentId: 2, name: "in", portType: "direct_fiber" }],
         [201, { id: 201, equipmentId: 2, name: "out1", portType: "direct_fiber" }],
-        [202, { id: 202, equipmentId: 2, name: "out2", portType: "direct_fiber" }],
         [300, { id: 300, equipmentId: 3, name: "fiber1", portType: "direct_fiber" }],
         [400, { id: 400, equipmentId: 4, name: "fiber1", portType: "direct_fiber" }],
       ]),
@@ -629,57 +650,57 @@ describe("topology-rules", () => {
         { id: 3, siteId: 2, portAId: 300, kind: "cable", strandId: null, cableId: 12, portBId: null, externalText: null, label: null },
         { id: 4, siteId: 2, portAId: 102, kind: "cable", strandId: null, cableId: 13, portBId: null, externalText: null, label: null },
         { id: 5, siteId: 2, portAId: 200, kind: "cable", strandId: null, cableId: 13, portBId: null, externalText: null, label: null },
-        { id: 6, siteId: 2, portAId: 201, kind: "cable", strandId: null, cableId: 12, portBId: null, externalText: null, label: null },
-        { id: 7, siteId: 2, portAId: 400, kind: "strand", strandId: null, cableId: null, portBId: null, externalText: null, label: null },
-        { id: 8, siteId: 2, portAId: 202, kind: "strand", strandId: 3, cableId: null, portBId: null, externalText: null, label: null },
+        { id: 6, siteId: 2, portAId: 201, kind: "strand", strandId: 3, cableId: null, portBId: null, externalText: null, label: null },
+        { id: 7, siteId: 3, portAId: 400, kind: "external", strandId: null, cableId: null, portBId: null, externalText: "Customer", label: null },
       ],
     };
 
-    // Fix connection 6/7: give splitter-2 out1 its own external connection to avoid reusing patch-1
-    graph.connections[5] = {
-      id: 6,
-      siteId: 2,
-      portAId: 201,
-      kind: "port",
-      strandId: null,
-      cableId: null,
-      portBId: 400,
-      externalText: null,
-      label: null,
-    };
-    graph.connections.splice(6, 1);
+    const hops = traceFromStart(graph, { type: "strand", id: 2 });
+    expect(hops.map((h) => h.title)).toEqual([
+      "Terminates at olt-pop",
+      "FEED-1 — blue",
+      "Splice in hub-box",
+      "pt-in (FEED-1-blue)",
+      "splitter-1",
+    ]);
+    expect(hops[1].isInterSite).toBe(true);
+    expect(hops[4].kind).toBe("splitter");
+    expect(hops[4].splitterPorts).toMatchObject([
+      {
+        portName: "out1",
+        role: "output",
+        connected: true,
+        endpointEquipmentName: "ont-local",
+        endpointPortName: "fiber1",
+      },
+      {
+        portName: "out2",
+        role: "output",
+        connected: true,
+        endpointEquipmentName: "splitter-2",
+        endpointPortName: "in",
+      },
+      {
+        portName: "out3",
+        role: "output",
+        connected: false,
+      },
+    ]);
 
-    const res = traceGraphFromStart(graph, { type: "strand", id: 2 });
-    expect(res.tree).toHaveLength(1);
-    const root = res.tree[0];
-    // Upstream reversed: Terminates at olt-pop -> FEED-1 (inter-site!) -> hub-box -> pt-in -> splitter-1 : in
-    expect(root.hop.title).toBe("Terminates at olt-pop");
-
-    const collectInterSite = (n: typeof root): string[] => [
-      ...(n.hop.isInterSite ? [n.hop.title] : []),
-      ...n.children.flatMap(collectInterSite),
-    ];
-    expect(collectInterSite(root)).toEqual(["FEED-1 — blue", "DROP-1 — green"]);
-
-    const findTitle = (n: typeof root, title: string): typeof root | null => {
-      if (n.hop.title === title) return n;
-      for (const c of n.children) {
-        const hit = findTitle(c, title);
-        if (hit) return hit;
-      }
-      return null;
-    };
-
-    const spl1 = findTitle(root, "splitter-1 : in");
-    expect(spl1).not.toBeNull();
-    expect(spl1!.children).toHaveLength(2);
-    expect(spl1!.children[0].hop.subtitle).toBe("in → out1");
-    expect(spl1!.children[1].hop.subtitle).toBe("in → out2");
-
-    const spl2 = findTitle(spl1!, "splitter-2 : in");
-    expect(spl2).not.toBeNull();
-    expect(spl2!.children).toHaveLength(2);
-    expect(spl2!.children[0].hop.subtitle).toBe("in → out1");
-    expect(spl2!.children[1].hop.subtitle).toBe("in → out2");
+    // Tracing from local ONT stops at splitter-1 showing input's furthest endpoint
+    const fromOnt = traceFromStart(graph, { type: "port", id: 300 });
+    expect(fromOnt.map((h) => h.title)).toEqual([
+      "ont-local : fiber1",
+      "Cable patch-1 (fiber_patch)",
+      "splitter-1",
+    ]);
+    expect(fromOnt[2].splitterPorts).toMatchObject([
+      {
+        portName: "in",
+        role: "input",
+        connected: true,
+        endpointTitle: "Terminates at olt-pop",
+      },
+    ]);
   });
 });

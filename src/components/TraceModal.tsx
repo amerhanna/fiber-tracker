@@ -8,8 +8,6 @@ import {
   ArrowLeft,
   ArrowRight,
   Cable,
-  ChevronDown,
-  ChevronRight,
   CornerDownLeft,
   CornerDownRight,
   Cpu,
@@ -17,7 +15,7 @@ import {
   MapPin,
   Plug,
 } from "lucide-react";
-import type { TraceHop, TraceTreeNode } from "@/lib/topology-rules";
+import type { SplitterPortSummary, TraceHop } from "@/lib/topology-rules";
 import { isLightHex } from "@/lib/colors";
 import { ModalDialog } from "./ModalDialog";
 
@@ -28,39 +26,6 @@ interface TraceModalProps {
     | { type: "cable"; id: number; label: string }
     | null;
   onClose: () => void;
-}
-
-interface LinearSegment {
-  hops: TraceHop[];
-  splitNode: TraceTreeNode | null;
-}
-
-function hopsToLinearTree(hops: TraceHop[]): TraceTreeNode[] {
-  const roots: TraceTreeNode[] = [];
-  let tail: TraceTreeNode | null = null;
-  for (const hop of hops) {
-    const node: TraceTreeNode = { hop, children: [] };
-    if (tail) tail.children.push(node);
-    else roots.push(node);
-    tail = node;
-  }
-  return roots;
-}
-
-function collectLinearSegment(startNode: TraceTreeNode): LinearSegment {
-  const hops: TraceHop[] = [];
-  let cur: TraceTreeNode | undefined = startNode;
-  while (cur) {
-    hops.push(cur.hop);
-    if (cur.children.length === 0) {
-      return { hops, splitNode: null };
-    }
-    if (cur.children.length > 1) {
-      return { hops, splitNode: cur };
-    }
-    cur = cur.children[0];
-  }
-  return { hops, splitNode: null };
 }
 
 function getKindMeta(kind: TraceHop["kind"], isInterSite?: boolean) {
@@ -75,6 +40,8 @@ function getKindMeta(kind: TraceHop["kind"], isInterSite?: boolean) {
       return { label: "Port", badgeClass: "bg-blue-100 text-blue-800" };
     case "device_bridge":
       return { label: "Bridge", badgeClass: "bg-indigo-100 text-indigo-800" };
+    case "splitter":
+      return { label: "Splitter", badgeClass: "bg-purple-100 text-purple-800" };
     case "cable_strand":
       return { label: "Fiber", badgeClass: "bg-slate-200 text-slate-700" };
     case "cable":
@@ -130,7 +97,6 @@ function useContainerColumns(ref: React.RefObject<HTMLDivElement | null>): numbe
       if (width < 880) return 3;
       return 4;
     };
-    setCols(compute(el.clientWidth));
     const observer = new ResizeObserver((entries) => {
       for (const entry of entries) {
         setCols(compute(entry.contentRect.width));
@@ -147,8 +113,8 @@ function HopIcon({ hop }: { hop: TraceHop }) {
   if (hop.kind === "port") {
     return <Cpu className="h-3.5 w-3.5 text-blue-600" />;
   }
-  if (hop.kind === "device_bridge") {
-    return <GitMerge className="h-3.5 w-3.5 text-indigo-600" />;
+  if (hop.kind === "device_bridge" || hop.kind === "splitter") {
+    return <GitMerge className="h-3.5 w-3.5 text-purple-600" />;
   }
   if (hop.kind === "cable_strand") {
     const hex = hop.colorHex || "#64748b";
@@ -184,6 +150,18 @@ function HopTitle({ hop, onClose }: { hop: TraceHop; onClose: () => void }) {
         </Link>
         {hop.portName ? ` : ${hop.portName}` : ""}
       </span>
+    );
+  }
+
+  if (hop.kind === "splitter" && hop.equipmentId && hop.equipmentName) {
+    return (
+      <Link
+        href={`/equipment?eq=${hop.equipmentId}`}
+        onClick={onClose}
+        className="text-xs font-semibold leading-snug text-blue-700 hover:underline break-words"
+      >
+        {hop.equipmentName}
+      </Link>
     );
   }
 
@@ -261,6 +239,169 @@ function HopTitle({ hop, onClose }: { hop: TraceHop; onClose: () => void }) {
   );
 }
 
+function SplitterEndpointLabel({
+  entry,
+  localSiteId,
+  onClose,
+}: {
+  entry: SplitterPortSummary;
+  localSiteId: number;
+  onClose: () => void;
+}) {
+  if (!entry.connected) {
+    return <span className="italic text-slate-400">unconnected</span>;
+  }
+
+  const remoteTag =
+    entry.endpointSiteId &&
+    entry.endpointSiteId !== localSiteId &&
+    entry.endpointSiteName ? (
+      <Link
+        href={`/sites/${entry.endpointSiteId}`}
+        onClick={onClose}
+        className="ml-1 rounded bg-slate-200/80 px-1 py-px font-mono text-[10px] text-slate-600 hover:bg-blue-100 hover:text-blue-800"
+      >
+        @{entry.endpointSiteName}
+      </Link>
+    ) : null;
+
+  const colorDot = entry.colorHex ? (
+    <span
+      aria-hidden="true"
+      className={`mr-1 inline-block h-2 w-2 shrink-0 rounded-full align-middle ${
+        isLightHex(entry.colorHex)
+          ? "border border-slate-400"
+          : "border border-black/15"
+      }`}
+      style={{ backgroundColor: entry.colorHex }}
+    />
+  ) : null;
+
+  if (entry.endpointEquipmentId && entry.endpointEquipmentName) {
+    return (
+      <span className="min-w-0 break-words text-slate-800">
+        {colorDot}
+        <Link
+          href={`/equipment?eq=${entry.endpointEquipmentId}`}
+          onClick={onClose}
+          className="font-medium text-blue-700 hover:underline"
+        >
+          {entry.endpointEquipmentName}
+        </Link>
+        {entry.endpointPortName ? (
+          <span className="text-slate-600"> : {entry.endpointPortName}</span>
+        ) : null}
+        {remoteTag}
+      </span>
+    );
+  }
+
+  if (entry.endpointCableId && entry.endpointCableName) {
+    return (
+      <span className="min-w-0 break-words text-slate-800">
+        {colorDot}
+        <Link
+          href={`/cables?cable=${entry.endpointCableId}`}
+          onClick={onClose}
+          className="font-medium text-blue-700 hover:underline"
+        >
+          {entry.endpointTitle ?? entry.endpointCableName}
+        </Link>
+        {remoteTag}
+      </span>
+    );
+  }
+
+  if (entry.endpointKind === "site_destination" && entry.endpointSiteId) {
+    return (
+      <span className="min-w-0 break-words">
+        {colorDot}
+        <Link
+          href={`/sites/${entry.endpointSiteId}`}
+          onClick={onClose}
+          className="font-medium text-blue-700 hover:underline"
+        >
+          {entry.endpointTitle}
+        </Link>
+      </span>
+    );
+  }
+
+  return (
+    <span className="min-w-0 break-words text-slate-800">
+      {colorDot}
+      <span className="font-medium">{entry.endpointTitle ?? "Connected"}</span>
+      {remoteTag}
+    </span>
+  );
+}
+
+function SplitterCard({
+  hop,
+  onClose,
+  compactWidth,
+}: {
+  hop: TraceHop;
+  onClose: () => void;
+  compactWidth: boolean;
+}) {
+  const ports = hop.splitterPorts ?? [];
+  return (
+    <div
+      className={`flex flex-col gap-1.5 rounded-lg border border-purple-200 bg-white p-2.5 shadow-2xs ${
+        compactWidth ? "w-[252px] shrink-0" : "w-full"
+      }`}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded border border-purple-200 bg-purple-50">
+            <HopIcon hop={hop} />
+          </span>
+          <HopTitle hop={hop} onClose={onClose} />
+        </div>
+        {hop.portName ? (
+          <span className="shrink-0 rounded bg-purple-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-purple-800">
+            {hop.portName}
+          </span>
+        ) : null}
+      </div>
+
+      {ports.length > 0 ? (
+        <ul className="divide-y divide-slate-100 rounded-md border border-slate-200 bg-slate-50/70">
+          {ports.map((entry) => (
+            <li
+              key={entry.portId}
+              className="flex items-baseline gap-1.5 px-2 py-1 text-[11px] leading-tight"
+            >
+              <span
+                className={`shrink-0 rounded px-1 py-px font-mono text-[10px] font-semibold ${
+                  entry.role === "input"
+                    ? "bg-blue-100 text-blue-800"
+                    : entry.connected
+                    ? "bg-emerald-100 text-emerald-800"
+                    : "bg-slate-200 text-slate-500"
+                }`}
+              >
+                {entry.portName}
+              </span>
+              <span className="shrink-0 text-slate-400" aria-hidden="true">
+                →
+              </span>
+              <SplitterEndpointLabel
+                entry={entry}
+                localSiteId={hop.siteId}
+                onClose={onClose}
+              />
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="text-[11px] text-slate-400">No peer ports configured</p>
+      )}
+    </div>
+  );
+}
+
 function HopCard({
   hop,
   onClose,
@@ -270,6 +411,16 @@ function HopCard({
   onClose: () => void;
   compactWidth: boolean;
 }) {
+  if (hop.kind === "splitter") {
+    return (
+      <SplitterCard
+        hop={hop}
+        onClose={onClose}
+        compactWidth={compactWidth}
+      />
+    );
+  }
+
   const meta = getKindMeta(hop.kind, hop.isInterSite);
   const displaySubtitle =
     hop.subtitle && !hop.isInterSite
@@ -343,7 +494,7 @@ function SnakeHopSequence({
                   <Link
                     href={`/sites/${group.siteId}`}
                     onClick={onClose}
-                    className="inline-flex items-center gap-1 rounded-md bg-white px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-700 border border-slate-200 hover:border-blue-300 hover:text-blue-700"
+                    className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-700 hover:border-blue-300 hover:text-blue-700"
                   >
                     <MapPin className="h-3 w-3 text-slate-500" />
                     {group.siteName}
@@ -388,8 +539,10 @@ function SnakeHopSequence({
         const groups = groupRowItems(visualHops);
         const firstHopInRow = rowHops[0];
         const lastHopInRow = rowHops[rowHops.length - 1];
-        const prevRowLastHop = rowIdx > 0 ? rows[rowIdx - 1][rows[rowIdx - 1].length - 1] : null;
-        const nextRowFirstHop = rowIdx < rows.length - 1 ? rows[rowIdx + 1][0] : null;
+        const prevRowLastHop =
+          rowIdx > 0 ? rows[rowIdx - 1][rows[rowIdx - 1].length - 1] : null;
+        const nextRowFirstHop =
+          rowIdx < rows.length - 1 ? rows[rowIdx + 1][0] : null;
 
         const continuesFromPrev = Boolean(
           prevRowLastHop &&
@@ -504,96 +657,11 @@ function SnakeHopSequence({
   );
 }
 
-function SplitterBranchItem({
-  branch,
-  index,
-  onClose,
-}: {
-  branch: TraceTreeNode;
-  index: number;
-  onClose: () => void;
-}) {
-  const [expanded, setExpanded] = useState(true);
-  const isSplitBridge =
-    branch.hop.kind === "device_bridge" &&
-    branch.hop.title.startsWith("Optical Split");
-
-  const branchLabel = isSplitBridge
-    ? branch.hop.subtitle || `Output ${index + 1}`
-    : "Upstream feeder";
-
-  const contentRoots = isSplitBridge ? branch.children : [branch];
-
-  return (
-    <div className="relative pl-5">
-      <span
-        aria-hidden="true"
-        className="absolute left-0 top-3 h-px w-4 bg-indigo-300"
-      />
-      <div className="mb-1.5 flex items-center gap-2">
-        <button
-          type="button"
-          onClick={() => setExpanded((v) => !v)}
-          className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold transition-colors ${
-            isSplitBridge
-              ? "border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100"
-              : "border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200"
-          }`}
-        >
-          {expanded ? (
-            <ChevronDown className="h-3 w-3" />
-          ) : (
-            <ChevronRight className="h-3 w-3" />
-          )}
-          <GitMerge className="h-3 w-3" />
-          <span className="font-mono">{branchLabel}</span>
-        </button>
-      </div>
-      {expanded ? (
-        <div className="space-y-3">
-          {contentRoots.map((childRoot, idx) => (
-            <TraceTreeBranch key={idx} node={childRoot} onClose={onClose} />
-          ))}
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
-function TraceTreeBranch({
-  node,
-  onClose,
-}: {
-  node: TraceTreeNode;
-  onClose: () => void;
-}) {
-  const { hops, splitNode } = collectLinearSegment(node);
-
-  return (
-    <div className="space-y-2.5">
-      <SnakeHopSequence hops={hops} onClose={onClose} />
-      {splitNode && splitNode.children.length > 0 ? (
-        <div className="ml-3 border-l-2 border-indigo-200 pt-1 space-y-3">
-          {splitNode.children.map((branch, idx) => (
-            <SplitterBranchItem
-              key={`${branch.hop.kind}-${idx}`}
-              branch={branch}
-              index={idx}
-              onClose={onClose}
-            />
-          ))}
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
 export function TraceModal({ target, onClose }: TraceModalProps) {
   const targetKey = target ? `${target.type}:${target.id}` : null;
   const [result, setResult] = useState<{
     key: string;
     hops: TraceHop[];
-    tree: TraceTreeNode[];
     error: string | null;
   } | null>(null);
 
@@ -611,12 +679,7 @@ export function TraceModal({ target, onClose }: TraceModalProps) {
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || "Failed to trace path");
         if (active) {
-          const hops: TraceHop[] = data.hops ?? [];
-          const tree: TraceTreeNode[] =
-            Array.isArray(data.tree) && data.tree.length > 0
-              ? data.tree
-              : hopsToLinearTree(hops);
-          setResult({ key: targetKey, hops, tree, error: null });
+          setResult({ key: targetKey, hops: data.hops ?? [], error: null });
         }
       })
       .catch((err) => {
@@ -624,7 +687,6 @@ export function TraceModal({ target, onClose }: TraceModalProps) {
           setResult({
             key: targetKey,
             hops: [],
-            tree: [],
             error: err instanceof Error ? err.message : "Trace error",
           });
         }
@@ -637,14 +699,13 @@ export function TraceModal({ target, onClose }: TraceModalProps) {
   const loading = Boolean(targetKey) && result?.key !== targetKey;
   const error = result?.key === targetKey ? result.error : null;
   const hops = result?.key === targetKey ? result.hops : [];
-  const tree = result?.key === targetKey ? result.tree : [];
 
   return (
     <ModalDialog
       open={Boolean(target)}
       onClose={onClose}
       title={target ? `Signal Path Trace: ${target.label}` : "Signal Path Trace"}
-      subtitle="Follow left-to-right then right-to-left per row. Same-site hops are grouped; click any site, device, or cable to open it."
+      subtitle="Flows left-to-right then right-to-left per row with same-site hops grouped. Splitters stop the trace and summarize each port's furthest endpoint."
       maxWidthClass="max-w-5xl"
     >
       {loading ? (
@@ -656,11 +717,7 @@ export function TraceModal({ target, onClose }: TraceModalProps) {
           No active connections found from this endpoint.
         </p>
       ) : (
-        <div className="space-y-4">
-          {tree.map((root, idx) => (
-            <TraceTreeBranch key={idx} node={root} onClose={onClose} />
-          ))}
-        </div>
+        <SnakeHopSequence hops={hops} onClose={onClose} />
       )}
     </ModalDialog>
   );
