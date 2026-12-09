@@ -4,7 +4,7 @@ import { z } from "zod";
 import { db } from "@/db";
 import { cableCategories, cables, cableStrands, sites, splices } from "@/db/schema";
 import { guessFiberColorHex, TIA_598_COLORS } from "@/lib/colors";
-import { buildPigtailPeerMap } from "@/lib/topology-rules";
+import { buildPigtailPeerMap, validateCableSameCluster } from "@/lib/topology-rules";
 import {
   handleRouteError,
   jsonError,
@@ -93,6 +93,9 @@ export async function POST(req: NextRequest) {
         .where(eq(sites.id, body.siteBId))
         .limit(1);
       if (!siteB) return jsonError("Site B not found", 404);
+
+      const clusterErr = validateCableSameCluster(siteA, siteB);
+      if (clusterErr) return jsonError(clusterErr, 409);
     }
 
     const [res] = await db.insert(cables).values({

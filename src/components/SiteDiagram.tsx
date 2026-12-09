@@ -7,8 +7,15 @@ import type { EquipmentTemplateRow } from "./DeviceTypesClient";
 import { FiberBadge } from "./FiberBadge";
 
 export interface SiteDetailData {
-  site: { id: number; name: string; address: string | null; notes: string | null };
-  allSites: Array<{ id: number; name: string }>;
+  site: {
+    id: number;
+    clusterId: number;
+    clusterName: string;
+    name: string;
+    address: string | null;
+    notes: string | null;
+  };
+  allSites: Array<{ id: number; name: string; clusterId: number }>;
   cables: Array<{
     id: number;
     name: string;

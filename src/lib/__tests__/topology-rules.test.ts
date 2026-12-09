@@ -3,7 +3,9 @@ import {
   buildAllStrandPaths,
   TopologyGraph,
   traceFromStart,
+  validateCableSameCluster,
   validateConnectionPlacement,
+  validateSiteClusterMove,
   validateSplicePlacement,
 } from "../topology-rules";
 
@@ -475,5 +477,45 @@ describe("topology-rules", () => {
     expect(upTitles).toContain("splitter1 : in");
     expect(upTitles).toContain("A — blue");
     expect(upTitles).not.toContain("splitter1 : out2");
+  });
+
+  it("enforces same-cluster cable constraint and blocks site moves with cross-cluster cables", () => {
+    const siteA = { id: 1, name: "3-root", clusterId: 10 };
+    const siteB = { id: 2, name: "2-roof", clusterId: 10 };
+    const siteC = { id: 3, name: "south-hub", clusterId: 20 };
+
+    expect(validateCableSameCluster(siteA, siteB)).toBeNull();
+    expect(validateCableSameCluster(siteA, null)).toBeNull();
+    expect(validateCableSameCluster(siteA, siteA)).toBeNull();
+
+    const crossErr = validateCableSameCluster(siteA, siteC);
+    expect(crossErr).toContain("different clusters");
+
+    const siteMap = new Map([
+      [1, siteA],
+      [2, siteB],
+      [3, siteC],
+    ]);
+
+    // Moving siteA from cluster 10 -> 20 fails when cable A links to siteB (still in 10)
+    const moveErr = validateSiteClusterMove(
+      1,
+      20,
+      [
+        { name: "pigtail-1", siteAId: 1, siteBId: 1 },
+        { name: "A", siteAId: 1, siteBId: 2 },
+      ],
+      siteMap
+    );
+    expect(moveErr).toContain('cable "A"');
+
+    // Moving siteA when it only has intra-site cables succeeds
+    const intraOnlyOk = validateSiteClusterMove(
+      1,
+      20,
+      [{ name: "pigtail-1", siteAId: 1, siteBId: 1 }],
+      siteMap
+    );
+    expect(intraOnlyOk).toBeNull();
   });
 });

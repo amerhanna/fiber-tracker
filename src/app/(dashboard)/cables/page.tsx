@@ -1,22 +1,25 @@
 import { asc } from "drizzle-orm";
 import { db } from "@/db";
-import { cables, cableStrands, sites, splices } from "@/db/schema";
+import { cables, cableStrands, clusters, sites, splices } from "@/db/schema";
 import { buildPigtailPeerMap } from "@/lib/topology-rules";
 import { CablesClient } from "@/components/CablesClient";
 
 export const dynamic = "force-dynamic";
 
 export default async function CablesPage() {
-  const [allSites, allCables, allStrands, allSplices] = await Promise.all([
-    db.select().from(sites).orderBy(asc(sites.name)),
-    db.select().from(cables).orderBy(asc(cables.name)),
-    db
-      .select()
-      .from(cableStrands)
-      .orderBy(asc(cableStrands.sortOrder), asc(cableStrands.id)),
-    db.select().from(splices),
-  ]);
+  const [allClusters, allSites, allCables, allStrands, allSplices] =
+    await Promise.all([
+      db.select().from(clusters).orderBy(asc(clusters.name)),
+      db.select().from(sites).orderBy(asc(sites.name)),
+      db.select().from(cables).orderBy(asc(cables.name)),
+      db
+        .select()
+        .from(cableStrands)
+        .orderBy(asc(cableStrands.sortOrder), asc(cableStrands.id)),
+      db.select().from(splices),
+    ]);
 
+  const clusterMap = new Map(allClusters.map((c) => [c.id, c.name]));
   const siteMap = new Map(allSites.map((s) => [s.id, s.name]));
   const cableMap = new Map(allCables.map((c) => [c.id, c]));
   const strandMap = new Map(allStrands.map((s) => [s.id, s]));
@@ -45,7 +48,12 @@ export default async function CablesPage() {
   return (
     <CablesClient
       initialCables={rows}
-      sites={allSites.map((s) => ({ id: s.id, name: s.name }))}
+      sites={allSites.map((s) => ({
+        id: s.id,
+        name: s.name,
+        clusterId: s.clusterId,
+        clusterName: clusterMap.get(s.clusterId) ?? "Unassigned",
+      }))}
     />
   );
 }

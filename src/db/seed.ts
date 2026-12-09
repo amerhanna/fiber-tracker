@@ -3,6 +3,7 @@ import { eq, and } from "drizzle-orm";
 import { db, pool } from "./index";
 import {
   users,
+  clusters,
   sites,
   equipment,
   equipmentPorts,
@@ -35,14 +36,36 @@ async function ensureUser(username: string, password: string, displayName: strin
   return created;
 }
 
-async function ensureSite(name: string, address?: string, notes?: string) {
+async function ensureCluster(name: string, notes?: string) {
+  const existing = await db
+    .select()
+    .from(clusters)
+    .where(eq(clusters.name, name))
+    .limit(1);
+  if (existing.length > 0) return existing[0];
+  const [res] = await db.insert(clusters).values({ name, notes });
+  const [created] = await db
+    .select()
+    .from(clusters)
+    .where(eq(clusters.id, res.insertId));
+  return created;
+}
+
+async function ensureSite(
+  clusterId: number,
+  name: string,
+  address?: string,
+  notes?: string
+) {
   const existing = await db
     .select()
     .from(sites)
     .where(eq(sites.name, name))
     .limit(1);
   if (existing.length > 0) return existing[0];
-  const [res] = await db.insert(sites).values({ name, address, notes });
+  const [res] = await db
+    .insert(sites)
+    .values({ clusterId, name, address, notes });
   const [created] = await db
     .select()
     .from(sites)
@@ -208,14 +231,32 @@ async function main() {
   await ensureUser("admin", "admin123", "Network Operator");
   await ensureDefaultTemplates();
 
+  const defaultCluster = await ensureCluster(
+    "Default Cluster",
+    "Initial network cluster"
+  );
+
   const site3Root = await ensureSite(
+    defaultCluster.id,
     "3-root",
     "Building 3 Rooftop",
     "Main distribution hub"
   );
-  const site2Roof = await ensureSite("2-roof", "Building 2 Rooftop");
-  const site5Roof = await ensureSite("5-roof", "Building 5 Rooftop");
-  const site3Office = await ensureSite("3-office", "Building 3 Ground Office");
+  const site2Roof = await ensureSite(
+    defaultCluster.id,
+    "2-roof",
+    "Building 2 Rooftop"
+  );
+  const site5Roof = await ensureSite(
+    defaultCluster.id,
+    "5-roof",
+    "Building 5 Rooftop"
+  );
+  const site3Office = await ensureSite(
+    defaultCluster.id,
+    "3-office",
+    "Building 3 Ground Office"
+  );
 
   const cableA = await ensureCable(
     "A",

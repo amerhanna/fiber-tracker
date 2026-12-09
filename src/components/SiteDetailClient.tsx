@@ -601,15 +601,20 @@ export function SiteDetailClient({
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <Link
-            href="/"
+            href={`/?cluster=${detail.site.clusterId}`}
             className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-slate-900 mb-2"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
-            All Sites
+            Cluster: {detail.site.clusterName}
           </Link>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-            Site: {detail.site.name}
-          </h1>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+              Site: {detail.site.name}
+            </h1>
+            <span className="rounded-full bg-indigo-50 border border-indigo-200 px-2.5 py-0.5 text-xs font-semibold text-indigo-700">
+              {detail.site.clusterName}
+            </span>
+          </div>
           {detail.site.address || detail.site.notes ? (
             <p className="mt-1 text-sm text-slate-500">
               {[detail.site.address, detail.site.notes].filter(Boolean).join(" · ")}
@@ -629,7 +634,11 @@ export function SiteDetailClient({
               setCableNotes("");
               setCableRemoteSiteId(
                 String(
-                  detail.allSites.find((s) => s.id !== detail.site.id)?.id ?? ""
+                  detail.allSites.find(
+                    (s) =>
+                      s.id !== detail.site.id &&
+                      s.clusterId === detail.site.clusterId
+                  )?.id ?? ""
                 )
               );
               setCableModalOpen(true);
@@ -1508,32 +1517,6 @@ export function SiteDetailClient({
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
             />
           </div>
-
-          {!editingEqId ? (
-            <div>
-              <label
-                htmlFor="eq-template"
-                className="block text-xs font-medium text-slate-700 mb-1"
-              >
-                Device Type / Template (optional)
-              </label>
-              <select
-                id="eq-template"
-                value={selectedTemplateId}
-                onChange={(e) => applyEqTemplate(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-sm"
-              >
-                <option value="">-- Custom ports --</option>
-                {detail.equipmentTemplates.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name} ({formatEquipmentType(t.type)}
-                    {t.model ? ` · ${t.model}` : ""} · {t.defaultPorts.length}{" "}
-                    ports)
-                  </option>
-                ))}
-              </select>
-            </div>
-          ) : null}
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label
@@ -1576,7 +1559,11 @@ export function SiteDetailClient({
                 >
                   <option value="">Intra-site only</option>
                   {detail.allSites
-                    .filter((s) => s.id !== detail.site.id)
+                    .filter(
+                      (s) =>
+                        s.id !== detail.site.id &&
+                        s.clusterId === detail.site.clusterId
+                    )
                     .map((s) => (
                       <option key={s.id} value={s.id}>
                         {s.name}
@@ -1969,32 +1956,6 @@ export function SiteDetailClient({
               </select>
             </div>
           </div>
-
-          {!editingEqId ? (
-            <div>
-              <label
-                htmlFor="eq-template"
-                className="block text-xs font-medium text-slate-700 mb-1"
-              >
-                Device Type / Template (optional)
-              </label>
-              <select
-                id="eq-template"
-                value={selectedTemplateId}
-                onChange={(e) => applyEqTemplate(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-sm"
-              >
-                <option value="">-- Custom ports --</option>
-                {detail.equipmentTemplates.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name} ({formatEquipmentType(t.type)}
-                    {t.model ? ` · ${t.model}` : ""} · {t.defaultPorts.length}{" "}
-                    ports)
-                  </option>
-                ))}
-              </select>
-            </div>
-          ) : null}
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label

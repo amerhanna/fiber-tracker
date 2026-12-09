@@ -1,8 +1,9 @@
-import { asc, eq, or } from "drizzle-orm";
+import { asc, eq, inArray, or } from "drizzle-orm";
 import { db } from "@/db";
 import {
   cables,
   cableStrands,
+  clusters,
   connections,
   equipment,
   equipmentPorts,
@@ -201,15 +202,25 @@ export async function loadTopologyGraph(): Promise<TopologyGraph> {
 }
 
 export async function loadNetworkOverview() {
-  const [allSites, allCables, allStrands, allBoxes, allEq, allConns] =
-    await Promise.all([
-      db.select().from(sites).orderBy(asc(sites.name)),
-      db.select().from(cables).orderBy(asc(cables.name)),
-      db.select().from(cableStrands),
-      db.select().from(spliceBoxes),
-      db.select().from(equipment),
-      db.select().from(connections),
-    ]);
+  const [
+    allClusters,
+    allSites,
+    allCables,
+    allStrands,
+    allBoxes,
+    allEq,
+    allConns,
+  ] = await Promise.all([
+    db.select().from(clusters).orderBy(asc(clusters.name)),
+    db.select().from(sites).orderBy(asc(sites.name)),
+    db.select().from(cables).orderBy(asc(cables.name)),
+    db.select().from(cableStrands),
+    db.select().from(spliceBoxes),
+    db.select().from(equipment),
+    db.select().from(connections),
+  ]);
+
+  const clusterNameMap = new Map(allClusters.map((c) => [c.id, c.name]));
 
   const strandCountByCable = new Map<number, number>();
   for (const s of allStrands) {
@@ -226,6 +237,7 @@ export async function loadNetworkOverview() {
     const interSiteCables = siteCables.filter((c) => !isIntraSiteCable(c));
     return {
       ...site,
+      clusterName: clusterNameMap.get(site.clusterId) ?? "Unassigned",
       cableCount: interSiteCables.length,
       pigtailCount: siteCables.length - interSiteCables.length,
       spliceBoxCount: allBoxes.filter((b) => b.siteId === site.id).length,
@@ -234,7 +246,19 @@ export async function loadNetworkOverview() {
     };
   });
 
+  const siteCountByCluster = new Map<number, number>();
+  for (const s of allSites) {
+    siteCountByCluster.set(
+      s.clusterId,
+      (siteCountByCluster.get(s.clusterId) ?? 0) + 1
+    );
+  }
+
   return {
+    clusters: allClusters.map((c) => ({
+      ...c,
+      siteCount: siteCountByCluster.get(c.id) ?? 0,
+    })),
     sites: siteSummaries,
     cables: allCables.map((c) => ({
       ...c,
@@ -253,6 +277,7 @@ export async function loadSiteDetail(siteId: number) {
   if (!siteRow) return null;
 
   const [
+    allClusters,
     allSites,
     siteCables,
     allStrands,
@@ -263,6 +288,7 @@ export async function loadSiteDetail(siteId: number) {
     allConns,
     allTemplates,
   ] = await Promise.all([
+    db.select().from(clusters),
     db.select().from(sites).orderBy(asc(sites.name)),
     db
       .select()
@@ -289,6 +315,7 @@ export async function loadSiteDetail(siteId: number) {
     db.select().from(equipmentTemplates).orderBy(asc(equipmentTemplates.name)),
   ]);
 
+  const clusterNameMap = new Map(allClusters.map((c) => [c.id, c.name]));
   const siteMap = new Map(allSites.map((s) => [s.id, s]));
   const cableMap = new Map(siteCables.map((c) => [c.id, c]));
   const strandMap = new Map(allStrands.map((s) => [s.id, s]));
@@ -595,11 +622,121 @@ export async function loadSiteDetail(siteId: number) {
   });
 
   return {
-    site: siteRow,
-    allSites: allSites.map((s) => ({ id: s.id, name: s.name })),
+    site: {
+      ...siteRow,
+      clusterName: clusterNameMap.get(siteRow.clusterId) ?? "Unassigned",
+    },
+    allSites: allSites.map((s) => ({
+      id: s.id,
+      name: s.name,
+      clusterId: s.clusterId,
+    })),
     cables: cablesDetailed,
     spliceBoxes: spliceBoxesDetailed,
     equipment: equipmentDetailed,
     equipmentTemplates: allTemplates,
   };
+}
+
+/**
+ * Deletes a site along with all dependent equipment, ports, splice boxes,
+ * cables to/from the site, strands, splices, and connections inside one transaction.
+ */
+export async function deleteSiteWithDependencies(
+  siteId: number
+): Promise<boolean> {
+  return db.transaction(async (tx) => {
+    const [existing] = await tx
+      .select({ id: sites.id })
+      .from(sites)
+      .where(eq(sites.id, siteId));
+    if (!existing) return false;
+
+    const siteCables = await tx
+      .select({ id: cables.id })
+      .from(cables)
+      .where(or(eq(cables.siteAId, siteId), eq(cables.siteBId, siteId)));
+    const cableIds = siteCables.map((c) => c.id);
+
+    const strandIds =
+      cableIds.length > 0
+        ? (
+            await tx
+              .select({ id: cableStrands.id })
+              .from(cableStrands)
+              .where(inArray(cableStrands.cableId, cableIds))
+          ).map((s) => s.id)
+        : [];
+
+    const boxIds = (
+      await tx
+        .select({ id: spliceBoxes.id })
+        .from(spliceBoxes)
+        .where(eq(spliceBoxes.siteId, siteId))
+    ).map((b) => b.id);
+
+    const eqIds = (
+      await tx
+        .select({ id: equipment.id })
+        .from(equipment)
+        .where(eq(equipment.siteId, siteId))
+    ).map((e) => e.id);
+
+    const portIds =
+      eqIds.length > 0
+        ? (
+            await tx
+              .select({ id: equipmentPorts.id })
+              .from(equipmentPorts)
+              .where(inArray(equipmentPorts.equipmentId, eqIds))
+          ).map((p) => p.id)
+        : [];
+
+    const connPredicates = [eq(connections.siteId, siteId)];
+    if (portIds.length > 0) {
+      connPredicates.push(
+        inArray(connections.portAId, portIds),
+        inArray(connections.portBId, portIds)
+      );
+    }
+    if (cableIds.length > 0) {
+      connPredicates.push(inArray(connections.cableId, cableIds));
+    }
+    if (strandIds.length > 0) {
+      connPredicates.push(inArray(connections.strandId, strandIds));
+    }
+    await tx.delete(connections).where(or(...connPredicates));
+
+    const splicePredicates = [];
+    if (boxIds.length > 0) {
+      splicePredicates.push(inArray(splices.spliceBoxId, boxIds));
+    }
+    if (strandIds.length > 0) {
+      splicePredicates.push(
+        inArray(splices.strandAId, strandIds),
+        inArray(splices.strandBId, strandIds)
+      );
+    }
+    if (splicePredicates.length > 0) {
+      await tx.delete(splices).where(or(...splicePredicates));
+    }
+
+    if (cableIds.length > 0) {
+      await tx.delete(cableStrands).where(inArray(cableStrands.cableId, cableIds));
+      await tx.delete(cables).where(inArray(cables.id, cableIds));
+    }
+
+    await tx.delete(spliceBoxes).where(eq(spliceBoxes.siteId, siteId));
+
+    if (eqIds.length > 0) {
+      await tx
+        .delete(equipmentPorts)
+        .where(inArray(equipmentPorts.equipmentId, eqIds));
+    }
+
+    await tx.delete(equipment).where(eq(equipment.siteId, siteId));
+    await tx.delete(sites).where(eq(sites.id, siteId));
+
+    return true;
+  });
 }

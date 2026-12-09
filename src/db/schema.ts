@@ -22,13 +22,30 @@ export const users = mysqlTable(
   (table) => [uniqueIndex("users_username_idx").on(table.username)]
 );
 
+export const clusters = mysqlTable(
+  "clusters",
+  {
+    id: int("id").autoincrement().primaryKey(),
+    name: varchar("name", { length: 128 }).notNull(),
+    notes: text("notes"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at").defaultNow().onUpdateNow().notNull(),
+  },
+  (table) => [uniqueIndex("clusters_name_idx").on(table.name)]
+);
+
 export const sites = mysqlTable(
   "sites",
   {
     id: int("id").autoincrement().primaryKey(),
+    clusterId: int("cluster_id")
+      .notNull()
+      .references(() => clusters.id, { onDelete: "restrict" }),
     name: varchar("name", { length: 128 }).notNull(),
     address: varchar("address", { length: 255 }),
     notes: text("notes"),
+    mapX: int("map_x"),
+    mapY: int("map_y"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at").defaultNow().onUpdateNow().notNull(),
   },
@@ -213,6 +230,7 @@ export const equipmentTemplates = mysqlTable(
 );
 
 export type User = typeof users.$inferSelect;
+export type Cluster = typeof clusters.$inferSelect;
 export type Site = typeof sites.$inferSelect;
 export type EquipmentTemplate = typeof equipmentTemplates.$inferSelect;
 export type Equipment = typeof equipment.$inferSelect;

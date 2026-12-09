@@ -50,6 +50,48 @@ export function isIntraSiteCable(cable: {
   return cable.siteBId === null || cable.siteBId === cable.siteAId;
 }
 
+export interface SiteClusterRef {
+  id: number;
+  name: string;
+  clusterId: number;
+}
+
+/**
+ * Validates that a cable only links sites belonging to the same cluster.
+ */
+export function validateCableSameCluster(
+  siteA: SiteClusterRef,
+  siteB: SiteClusterRef | null
+): string | null {
+  if (!siteB || siteB.id === siteA.id) return null;
+  if (siteA.clusterId !== siteB.clusterId) {
+    return `Sites "${siteA.name}" and "${siteB.name}" belong to different clusters. Cables can only connect sites within the same cluster.`;
+  }
+  return null;
+}
+
+/**
+ * Validates that moving a site to a different cluster won't orphan an inter-site
+ * cable across cluster boundaries.
+ */
+export function validateSiteClusterMove(
+  siteId: number,
+  targetClusterId: number,
+  siteCables: Array<{ name: string; siteAId: number; siteBId: number | null }>,
+  sitesById: Map<number, SiteClusterRef>
+): string | null {
+  for (const cable of siteCables) {
+    if (isIntraSiteCable(cable)) continue;
+    const peerId = cable.siteAId === siteId ? cable.siteBId : cable.siteAId;
+    if (!peerId) continue;
+    const peer = sitesById.get(peerId);
+    if (peer && peer.clusterId !== targetClusterId) {
+      return `Cannot move site to another cluster while cable "${cable.name}" connects it to "${peer.name}" in another cluster. Delete or reassign that cable first.`;
+    }
+  }
+  return null;
+}
+
 export function countStrandTerminationsAtSite(
   strandId: number,
   siteId: number,

@@ -3,7 +3,23 @@ import { SitesOverviewClient } from "@/components/SitesOverviewClient";
 
 export const dynamic = "force-dynamic";
 
-export default async function SitesHomePage() {
+export default async function SitesHomePage({
+  searchParams,
+}: {
+  searchParams: Promise<{ cluster?: string }>;
+}) {
+  const sp = await searchParams;
   const overview = await loadNetworkOverview();
-  return <SitesOverviewClient initialData={overview} />;
+  const parsedCluster = sp.cluster ? Number(sp.cluster) : null;
+  const initialClusterId =
+    parsedCluster && Number.isInteger(parsedCluster) && parsedCluster > 0
+      ? parsedCluster
+      : null;
+
+  return (
+    <SitesOverviewClient
+      initialData={overview}
+      initialClusterId={initialClusterId}
+    />
+  );
 }

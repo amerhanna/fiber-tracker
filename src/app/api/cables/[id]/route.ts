@@ -2,13 +2,14 @@ import { NextRequest, NextResponse } from "next/server";
 import { asc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { cableCategories, cables, cableStrands } from "@/db/schema";
+import { cableCategories, cables, cableStrands, sites } from "@/db/schema";
 import {
   handleRouteError,
   jsonError,
   parseId,
   requireApiSession,
 } from "@/lib/api-helpers";
+import { validateCableSameCluster } from "@/lib/topology-rules";
 
 const updateCableSchema = z.object({
   name: z.string().trim().min(1).max(128).optional(),
@@ -52,6 +53,13 @@ export async function PATCH(
 
   try {
     const body = updateCableSchema.parse(await req.json());
+    const [existing] = await db
+      .select()
+      .from(cables)
+      .where(eq(cables.id, id))
+      .limit(1);
+    if (!existing) return jsonError("Cable not found", 404);
+
     const updates: Partial<typeof cables.$inferInsert> = {};
     if (body.name !== undefined) updates.name = body.name;
     if (body.category !== undefined) updates.category = body.category;
@@ -63,12 +71,36 @@ export async function PATCH(
       return jsonError("No fields to update", 400);
     }
 
+    const nextSiteAId = body.siteAId ?? existing.siteAId;
+    const nextSiteBId =
+      body.siteBId !== undefined ? body.siteBId : existing.siteBId;
+
+    const [siteA] = await db
+      .select()
+      .from(sites)
+      .where(eq(sites.id, nextSiteAId))
+      .limit(1);
+    if (!siteA) return jsonError("Site A not found", 404);
+
+    let siteB: typeof siteA | null = null;
+    if (nextSiteBId) {
+      const [foundB] = await db
+        .select()
+        .from(sites)
+        .where(eq(sites.id, nextSiteBId))
+        .limit(1);
+      if (!foundB) return jsonError("Site B not found", 404);
+      siteB = foundB;
+    }
+
+    const clusterErr = validateCableSameCluster(siteA, siteB);
+    if (clusterErr) return jsonError(clusterErr, 409);
+
     await db.update(cables).set(updates).where(eq(cables.id, id));
     if (body.category === "ethernet" || body.category === "fiber_patch") {
       await db.delete(cableStrands).where(eq(cableStrands.cableId, id));
     }
     const [cable] = await db.select().from(cables).where(eq(cables.id, id));
-    if (!cable) return jsonError("Cable not found", 404);
     return NextResponse.json({ cable });
   } catch (err) {
     return handleRouteError(err);

@@ -29,12 +29,19 @@ interface CableRow {
 
 type CategoryFilter = "all" | (typeof cableCategories)[number];
 
+interface SiteOption {
+  id: number;
+  name: string;
+  clusterId: number;
+  clusterName: string;
+}
+
 export function CablesClient({
   initialCables,
   sites,
 }: {
   initialCables: CableRow[];
-  sites: Array<{ id: number; name: string }>;
+  sites: SiteOption[];
 }) {
   const router = useRouter();
   const [cables, setCables] = useState(initialCables);
@@ -46,7 +53,14 @@ export function CablesClient({
   const [category, setCategory] =
     useState<(typeof cableCategories)[number]>("fiber");
   const [siteAId, setSiteAId] = useState(String(sites[0]?.id ?? ""));
-  const [siteBId, setSiteBId] = useState(String(sites[1]?.id ?? ""));
+  const [siteBId, setSiteBId] = useState(() => {
+    const first = sites[0];
+    if (!first) return "";
+    const sameClusterOther = sites.find(
+      (s) => s.clusterId === first.clusterId && s.id !== first.id
+    );
+    return sameClusterOther ? String(sameClusterOther.id) : "";
+  });
   const [preset, setPreset] = useState<
     "custom" | "pigtail" | "4-fiber" | "6-fiber" | "12-fiber"
   >("custom");
@@ -77,8 +91,12 @@ export function CablesClient({
     setEditing(null);
     setName("");
     setCategory("fiber");
-    setSiteAId(String(sites[0]?.id ?? ""));
-    setSiteBId(String(sites[1]?.id ?? ""));
+    const first = sites[0];
+    setSiteAId(String(first?.id ?? ""));
+    const sameClusterOther = first
+      ? sites.find((s) => s.clusterId === first.clusterId && s.id !== first.id)
+      : undefined;
+    setSiteBId(sameClusterOther ? String(sameClusterOther.id) : "");
     setPreset("custom");
     setCustomStrands("red, yellow, blue, green, white");
     setNotes("");
@@ -208,6 +226,24 @@ export function CablesClient({
     const res = await fetch(`/api/cables/${cable.id}`, { method: "DELETE" });
     if (res.ok) await refresh();
   }
+
+  function handleSiteAChange(nextIdStr: string) {
+    setSiteAId(nextIdStr);
+    const nextSiteA = sites.find((s) => String(s.id) === nextIdStr);
+    if (!nextSiteA) return;
+    const currentSiteB = sites.find((s) => String(s.id) === siteBId);
+    if (currentSiteB && currentSiteB.clusterId !== nextSiteA.clusterId) {
+      const sameClusterOther = sites.find(
+        (s) => s.clusterId === nextSiteA.clusterId && s.id !== nextSiteA.id
+      );
+      setSiteBId(sameClusterOther ? String(sameClusterOther.id) : "");
+    }
+  }
+
+  const selectedSiteA = sites.find((s) => String(s.id) === siteAId) ?? null;
+  const siteBChoices = selectedSiteA
+    ? sites.filter((s) => s.clusterId === selectedSiteA.clusterId)
+    : sites;
 
   const countsByType = cables.reduce<Record<string, number>>((acc, c) => {
     acc[c.category] = (acc[c.category] ?? 0) + 1;
@@ -492,12 +528,12 @@ export function CablesClient({
               <select
                 id="c-sitea"
                 value={siteAId}
-                onChange={(e) => setSiteAId(e.target.value)}
+                onChange={(e) => handleSiteAChange(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               >
                 {sites.map((s) => (
                   <option key={s.id} value={s.id}>
-                    {s.name}
+                    {s.name} ({s.clusterName})
                   </option>
                 ))}
               </select>
@@ -508,7 +544,7 @@ export function CablesClient({
                   htmlFor="c-siteb"
                   className="block text-xs font-medium text-slate-700 mb-1"
                 >
-                  Site B
+                  Site B (same cluster)
                 </label>
                 <select
                   id="c-siteb"
@@ -517,7 +553,7 @@ export function CablesClient({
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                 >
                   <option value="">Intra-site</option>
-                  {sites.map((s) => (
+                  {siteBChoices.map((s) => (
                     <option key={s.id} value={s.id}>
                       {s.name}
                     </option>
