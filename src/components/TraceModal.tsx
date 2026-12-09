@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -8,7 +8,6 @@ import {
   ArrowLeft,
   ArrowRight,
   Cable,
-  ChevronRight,
   Cpu,
   GitMerge,
   MapPin,
@@ -466,6 +465,13 @@ function HopCard({
   );
 }
 
+interface ConnectorCoords {
+  startX: number;
+  endX: number;
+  startGap: number;
+  endGap: number;
+}
+
 function SnakeHopSequence({
   hops,
   onClose,
@@ -474,7 +480,57 @@ function SnakeHopSequence({
   onClose: () => void;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const rowRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const [connectors, setConnectors] = useState<ConnectorCoords[]>([]);
   const cols = useContainerColumns(containerRef);
+
+  const rowCount = cols > 1 ? Math.ceil(hops.length / cols) : 0;
+
+  useLayoutEffect(() => {
+    if (cols <= 1 || rowCount <= 1) {
+      return;
+    }
+    const container = containerRef.current;
+    if (!container) return;
+
+    const measure = () => {
+      const cRect = container.getBoundingClientRect();
+      const next: ConnectorCoords[] = [];
+      for (let i = 0; i < rowCount - 1; i++) {
+        const rowA = rowRefs.current[i];
+        const rowB = rowRefs.current[i + 1];
+        if (!rowA || !rowB) continue;
+
+        const rowARect = rowA.getBoundingClientRect();
+        const rowBRect = rowB.getBoundingClientRect();
+        const lastHop = rowA.querySelector<HTMLElement>('[data-last-hop="true"]');
+        const lastGroup = rowA.querySelector<HTMLElement>('[data-last-group="true"]');
+        const firstHop = rowB.querySelector<HTMLElement>('[data-first-hop="true"]');
+        const firstGroup = rowB.querySelector<HTMLElement>('[data-first-group="true"]');
+
+        if (!lastHop || !firstHop) continue;
+
+        const lastHopRect = lastHop.getBoundingClientRect();
+        const firstHopRect = firstHop.getBoundingClientRect();
+        const lastGroupRect = lastGroup?.getBoundingClientRect() ?? lastHopRect;
+        const firstGroupRect = firstGroup?.getBoundingClientRect() ?? firstHopRect;
+
+        next.push({
+          startX: lastHopRect.left + lastHopRect.width / 2 - cRect.left,
+          endX: firstHopRect.left + firstHopRect.width / 2 - cRect.left,
+          startGap: Math.max(0, rowARect.bottom - lastGroupRect.bottom),
+          endGap: Math.max(0, firstGroupRect.top - rowBRect.top),
+        });
+      }
+      setConnectors(next);
+    };
+
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [cols, rowCount, hops]);
 
   if (hops.length === 0) return null;
 
@@ -553,10 +609,16 @@ function SnakeHopSequence({
             !nextRowFirstHop.isInterSite &&
             lastHopInRow.siteId === nextRowFirstHop.siteId
         );
+        const conn = connectors[rowIdx];
 
         return (
           <div key={rowIdx} className="flex flex-col">
-            <div className="flex flex-nowrap items-stretch justify-start gap-1.5">
+            <div
+              ref={(el) => {
+                rowRefs.current[rowIdx] = el;
+              }}
+              className="flex flex-nowrap items-stretch justify-start gap-1.5"
+            >
               {groups.map((group, gIdx) => {
                 const isFirstGroup = gIdx === 0;
                 const isLastGroup = gIdx === groups.length - 1;
@@ -566,11 +628,21 @@ function SnakeHopSequence({
                 return (
                   <div key={gIdx} className="flex items-center gap-1.5">
                     {group.type === "bridge" ? (
-                      <div className="flex flex-col justify-center">
+                      <div
+                        data-first-group={isFirstGroup ? "true" : undefined}
+                        data-last-group={isLastGroup ? "true" : undefined}
+                        data-first-hop={isFirstGroup ? "true" : undefined}
+                        data-last-hop={isLastGroup ? "true" : undefined}
+                        className="flex flex-col justify-center"
+                      >
                         <HopCard hop={group.hop} onClose={onClose} compactWidth />
                       </div>
                     ) : (
-                      <div className="flex flex-col rounded-xl border border-slate-200/90 bg-slate-100/75 px-2.5 pb-2.5 pt-2">
+                      <div
+                        data-first-group={isFirstGroup ? "true" : undefined}
+                        data-last-group={isLastGroup ? "true" : undefined}
+                        className="flex flex-col rounded-xl border border-slate-200/90 bg-slate-100/75 px-2.5 pb-2.5 pt-2"
+                      >
                         <div className="mb-1.5 flex items-center justify-between gap-2">
                           <Link
                             href={`/sites/${group.siteId}`}
@@ -592,17 +664,31 @@ function SnakeHopSequence({
                           ) : null}
                         </div>
                         <div className="flex flex-nowrap items-center gap-1.5">
-                          {group.hops.map((hop, hIdx) => (
-                            <div key={hIdx} className="flex items-center gap-1.5">
-                              <HopCard hop={hop} onClose={onClose} compactWidth />
-                              {hIdx < group.hops.length - 1 ? (
-                                <ArrowRight
-                                  className="h-4 w-4 shrink-0 text-slate-400"
-                                  aria-hidden="true"
-                                />
-                              ) : null}
-                            </div>
-                          ))}
+                          {group.hops.map((hop, hIdx) => {
+                            const isFirstHop = isFirstGroup && hIdx === 0;
+                            const isLastHop =
+                              isLastGroup && hIdx === group.hops.length - 1;
+                            return (
+                              <div key={hIdx} className="flex items-center gap-1.5">
+                                <div
+                                  data-first-hop={isFirstHop ? "true" : undefined}
+                                  data-last-hop={isLastHop ? "true" : undefined}
+                                >
+                                  <HopCard
+                                    hop={hop}
+                                    onClose={onClose}
+                                    compactWidth
+                                  />
+                                </div>
+                                {hIdx < group.hops.length - 1 ? (
+                                  <ArrowRight
+                                    className="h-4 w-4 shrink-0 text-slate-400"
+                                    aria-hidden="true"
+                                  />
+                                ) : null}
+                              </div>
+                            );
+                          })}
                         </div>
                       </div>
                     )}
@@ -619,17 +705,46 @@ function SnakeHopSequence({
             </div>
 
             {rowIdx < rows.length - 1 ? (
-              <div
-                className="relative mx-10 my-0.5 h-8"
-                aria-hidden="true"
-              >
-                <span className="absolute right-0 top-0 h-4 w-4 rounded-br-lg border-b-2 border-r-2 border-blue-300" />
-                <span className="absolute left-4 right-4 top-[14px] h-[2px] bg-blue-300" />
-                <span className="absolute left-1/2 top-[15px] inline-flex -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-blue-200 bg-white px-1.5 py-0.5 text-blue-500 shadow-2xs">
-                  <ArrowLeft className="h-3 w-3" />
-                </span>
-                <span className="absolute left-0 top-[14px] h-4 w-4 rounded-l-lg border-y-2 border-l-2 border-blue-300" />
-                <ChevronRight className="absolute left-3 top-[29px] h-3.5 w-3.5 -translate-y-1/2 text-blue-500 stroke-[2.5]" />
+              <div className="relative h-8 w-full" aria-hidden="true">
+                {conn && conn.startX > conn.endX + 24 ? (
+                  <>
+                    <svg className="block h-8 w-full overflow-visible">
+                      <path
+                        d={`M ${conn.startX} ${-conn.startGap} L ${conn.startX} 6 Q ${conn.startX} 15 ${
+                          conn.startX - 9
+                        } 15 L ${conn.endX + 9} 15 Q ${conn.endX} 15 ${
+                          conn.endX
+                        } 24 L ${conn.endX} ${29 + conn.endGap}`}
+                        fill="none"
+                        stroke="#93c5fd"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                      />
+                      <path
+                        d={`M ${conn.endX - 4.5} ${24.5 + conn.endGap} L ${
+                          conn.endX
+                        } ${30 + conn.endGap} L ${conn.endX + 4.5} ${
+                          24.5 + conn.endGap
+                        }`}
+                        fill="none"
+                        stroke="#3b82f6"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                    <span
+                      style={{ left: `${(conn.startX + conn.endX) / 2}px` }}
+                      className="absolute top-[15px] inline-flex -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-blue-200 bg-white px-1.5 py-0.5 text-blue-500 shadow-2xs"
+                    >
+                      <ArrowLeft className="h-3 w-3" />
+                    </span>
+                  </>
+                ) : (
+                  <div className="flex h-full items-center justify-center text-blue-500">
+                    <ArrowDown className="h-4 w-4" />
+                  </div>
+                )}
               </div>
             ) : null}
           </div>
