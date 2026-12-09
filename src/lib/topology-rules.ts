@@ -392,6 +392,7 @@ export function traceFromStart(
     | { type: "cable"; id: number }
 ): TraceHop[] {
   const hops: TraceHop[] = [];
+  let activeHops = hops;
   const visitedPorts = new Set<number>();
   const visitedSplices = new Set<number>();
   const visitedStrandSites = new Set<string>();
@@ -399,6 +400,49 @@ export function traceFromStart(
 
   function getSiteName(siteId: number): string {
     return graph.sites.get(siteId)?.name ?? `Site #${siteId}`;
+  }
+
+  function buildStrandHop(
+    strand: { id: number; cableId: number; label: string; colorHex: string },
+    cable: { id: number; name: string; category: string; siteAId: number; siteBId: number | null },
+    enteredAtSiteId: number,
+    farSiteId: number
+  ): TraceHop {
+    const isIntra = isIntraSiteCable(cable);
+    const isPigtail = cable.category === "pigtail";
+    let splicedPeerLabel: string | null = null;
+    let splicedPeerColorHex: string | null = null;
+    if (isPigtail) {
+      const sp = graph.splices.find(
+        (s) => s.strandAId === strand.id || s.strandBId === strand.id
+      );
+      if (sp) {
+        const peerId = sp.strandAId === strand.id ? sp.strandBId : sp.strandAId;
+        const peerStrand = graph.strands.get(peerId);
+        const peerCable = peerStrand ? graph.cables.get(peerStrand.cableId) : null;
+        if (peerStrand && peerCable && peerCable.category !== "pigtail") {
+          splicedPeerLabel = `${peerCable.name}-${peerStrand.label}`;
+          splicedPeerColorHex = peerStrand.colorHex;
+        }
+      }
+    }
+
+    return {
+      kind: "cable_strand",
+      siteId: enteredAtSiteId,
+      siteName: getSiteName(enteredAtSiteId),
+      title: splicedPeerLabel
+        ? `${cable.name} (${splicedPeerLabel})`
+        : `${cable.name} — ${strand.label}`,
+      subtitle: isIntra
+        ? `${cable.category} @ ${getSiteName(enteredAtSiteId)}`
+        : `${getSiteName(enteredAtSiteId)} ↔ ${getSiteName(farSiteId)}`,
+      colorHex: splicedPeerColorHex ?? strand.colorHex,
+      cableId: cable.id,
+      cableName: cable.name,
+      strandId: strand.id,
+      strandLabel: strand.label,
+    };
   }
 
   function walkPort(
@@ -414,7 +458,7 @@ export function traceFromStart(
     const eq = graph.equipment.get(port.equipmentId);
     if (!eq) return;
 
-    hops.push({
+    activeHops.push({
       kind: "port",
       siteId: eq.siteId,
       siteName: getSiteName(eq.siteId),
@@ -434,7 +478,7 @@ export function traceFromStart(
 
     if (conn) {
       if (conn.kind === "external") {
-        hops.push({
+        activeHops.push({
           kind: "external",
           siteId: conn.siteId,
           siteName: getSiteName(conn.siteId),
@@ -456,7 +500,7 @@ export function traceFromStart(
         (p) => p.equipmentId === eq.id && p.id !== portId && !visitedPorts.has(p.id)
       );
       if (siblingPorts.length === 1) {
-        hops.push({
+        activeHops.push({
           kind: "device_bridge",
           siteId: eq.siteId,
           siteName: getSiteName(eq.siteId),
@@ -488,7 +532,7 @@ export function traceFromStart(
               )
           );
           for (const outPort of outputs) {
-            hops.push({
+            activeHops.push({
               kind: "device_bridge",
               siteId: eq.siteId,
               siteName: getSiteName(eq.siteId),
@@ -501,7 +545,7 @@ export function traceFromStart(
           }
         } else if (port.id !== inputPort.id && !visitedPorts.has(inputPort.id)) {
           // Arrived at a splitter output: trace upstream only through the input port
-          hops.push({
+          activeHops.push({
             kind: "device_bridge",
             siteId: eq.siteId,
             siteName: getSiteName(eq.siteId),
@@ -535,7 +579,7 @@ export function traceFromStart(
       ? (cable.siteBId ?? enteredAtSiteId)
       : cable.siteAId;
 
-    hops.push({
+    activeHops.push({
       kind: "cable",
       siteId: enteredAtSiteId,
       siteName: getSiteName(enteredAtSiteId),
@@ -561,12 +605,78 @@ export function traceFromStart(
     }
 
     if (!isIntra && emergeSiteId !== enteredAtSiteId) {
-      hops.push({
+      activeHops.push({
         kind: "site_destination",
         siteId: emergeSiteId,
         siteName: getSiteName(emergeSiteId),
         title: `Terminates at ${getSiteName(emergeSiteId)}`,
         subtitle: "Unterminated cable end",
+      });
+    }
+  }
+
+  function walkStrandExit(
+    strand: { id: number; cableId: number; label: string; colorHex: string },
+    cable: { id: number; name: string; category: string; siteAId: number; siteBId: number | null },
+    emergeSiteId: number,
+    arrivedViaSpliceId: number | undefined,
+    emitDestinationIfOpen: boolean
+  ) {
+    const isIntra = isIntraSiteCable(cable);
+    const candidateSplices = graph.splices.filter((sp) => {
+      if (sp.id === arrivedViaSpliceId || visitedSplices.has(sp.id)) return false;
+      const sb = graph.spliceBoxes.get(sp.spliceBoxId);
+      if (!sb || sb.siteId !== emergeSiteId) return false;
+      return sp.strandAId === strand.id || sp.strandBId === strand.id;
+    });
+
+    if (candidateSplices.length > 0) {
+      const sp = candidateSplices[0];
+      visitedSplices.add(sp.id);
+      const sb = graph.spliceBoxes.get(sp.spliceBoxId)!;
+      const nextStrandId = sp.strandAId === strand.id ? sp.strandBId : sp.strandAId;
+      const nextStrand = graph.strands.get(nextStrandId);
+      const mismatch =
+        nextStrand !== undefined &&
+        nextStrand.label.toLowerCase() !== strand.label.toLowerCase() &&
+        cable.category === "fiber" &&
+        graph.cables.get(nextStrand.cableId)?.category === "fiber";
+
+      activeHops.push({
+        kind: "splice",
+        siteId: sb.siteId,
+        siteName: getSiteName(sb.siteId),
+        title: `Splice in ${sb.name}`,
+        subtitle: nextStrand
+          ? `${strand.label} ↔ ${nextStrand.label}${sp.tray ? ` (Tray ${sp.tray})` : ""}`
+          : undefined,
+        mismatchWarning: mismatch,
+        spliceBoxId: sb.id,
+        spliceBoxName: sb.name,
+      });
+      walkStrand(nextStrandId, sb.siteId, sp.id);
+      return;
+    }
+
+    const portConn = graph.connections.find(
+      (c) =>
+        c.kind === "strand" &&
+        c.strandId === strand.id &&
+        c.siteId === emergeSiteId &&
+        !visitedPorts.has(c.portAId)
+    );
+    if (portConn) {
+      walkPort(portConn.portAId, portConn.id);
+      return;
+    }
+
+    if (emitDestinationIfOpen && !isIntra) {
+      activeHops.push({
+        kind: "site_destination",
+        siteId: emergeSiteId,
+        siteName: getSiteName(emergeSiteId),
+        title: `Terminates at ${getSiteName(emergeSiteId)}`,
+        subtitle: "Unterminated strand end",
       });
     }
   }
@@ -592,99 +702,16 @@ export function traceFromStart(
       ? (cable.siteBId ?? enteredAtSiteId)
       : cable.siteAId;
 
-    const isPigtail = cable.category === "pigtail";
-    let splicedPeerLabel: string | null = null;
-    let splicedPeerColorHex: string | null = null;
-    if (isPigtail) {
-      const sp = graph.splices.find(
-        (s) => s.strandAId === strandId || s.strandBId === strandId
-      );
-      if (sp) {
-        const peerId = sp.strandAId === strandId ? sp.strandBId : sp.strandAId;
-        const peerStrand = graph.strands.get(peerId);
-        const peerCable = peerStrand ? graph.cables.get(peerStrand.cableId) : null;
-        if (peerStrand && peerCable && peerCable.category !== "pigtail") {
-          splicedPeerLabel = `${peerCable.name}-${peerStrand.label}`;
-          splicedPeerColorHex = peerStrand.colorHex;
-        }
-      }
-    }
-
-    hops.push({
-      kind: "cable_strand",
-      siteId: enteredAtSiteId,
-      siteName: getSiteName(enteredAtSiteId),
-      title: splicedPeerLabel
-        ? `${cable.name} (${splicedPeerLabel})`
-        : `${cable.name} — ${strand.label}`,
-      subtitle: isIntra
-        ? `${cable.category} @ ${getSiteName(enteredAtSiteId)}`
-        : `${getSiteName(enteredAtSiteId)} ↔ ${getSiteName(farSiteId)}`,
-      colorHex: splicedPeerColorHex ?? strand.colorHex,
-      cableId: cable.id,
-      cableName: cable.name,
-      strandId: strand.id,
-      strandLabel: strand.label,
-    });
+    activeHops.push(buildStrandHop(strand, cable, enteredAtSiteId, farSiteId));
 
     const emergeSiteId = isIntra ? enteredAtSiteId : farSiteId;
-
-    const candidateSplices = graph.splices.filter((sp) => {
-      if (sp.id === arrivedViaSpliceId || visitedSplices.has(sp.id)) return false;
-      const sb = graph.spliceBoxes.get(sp.spliceBoxId);
-      if (!sb || sb.siteId !== emergeSiteId) return false;
-      return sp.strandAId === strandId || sp.strandBId === strandId;
-    });
-
-    if (candidateSplices.length > 0) {
-      const sp = candidateSplices[0];
-      visitedSplices.add(sp.id);
-      const sb = graph.spliceBoxes.get(sp.spliceBoxId)!;
-      const nextStrandId = sp.strandAId === strandId ? sp.strandBId : sp.strandAId;
-      const nextStrand = graph.strands.get(nextStrandId);
-      const mismatch =
-        nextStrand !== undefined &&
-        nextStrand.label.toLowerCase() !== strand.label.toLowerCase() &&
-        cable.category === "fiber" &&
-        graph.cables.get(nextStrand.cableId)?.category === "fiber";
-
-      hops.push({
-        kind: "splice",
-        siteId: sb.siteId,
-        siteName: getSiteName(sb.siteId),
-        title: `Splice in ${sb.name}`,
-        subtitle: nextStrand
-          ? `${strand.label} ↔ ${nextStrand.label}${sp.tray ? ` (Tray ${sp.tray})` : ""}`
-          : undefined,
-        mismatchWarning: mismatch,
-        spliceBoxId: sb.id,
-        spliceBoxName: sb.name,
-      });
-      walkStrand(nextStrandId, sb.siteId, sp.id);
-      return;
-    }
-
-    const portConn = graph.connections.find(
-      (c) =>
-        c.kind === "strand" &&
-        c.strandId === strandId &&
-        c.siteId === emergeSiteId &&
-        !visitedPorts.has(c.portAId)
+    walkStrandExit(
+      strand,
+      cable,
+      emergeSiteId,
+      arrivedViaSpliceId,
+      !isIntra && emergeSiteId !== enteredAtSiteId
     );
-    if (portConn) {
-      walkPort(portConn.portAId, portConn.id);
-      return;
-    }
-
-    if (!isIntra && emergeSiteId !== enteredAtSiteId) {
-      hops.push({
-        kind: "site_destination",
-        siteId: emergeSiteId,
-        siteName: getSiteName(emergeSiteId),
-        title: `Terminates at ${getSiteName(emergeSiteId)}`,
-        subtitle: "Unterminated strand end",
-      });
-    }
   }
 
   if (start.type === "port") {
@@ -692,14 +719,18 @@ export function traceFromStart(
   } else if (start.type === "cable") {
     const cable = graph.cables.get(start.id);
     if (cable) {
-      const connAtA = graph.connections.find(
-        (c) =>
-          c.kind === "cable" &&
-          c.cableId === cable.id &&
-          c.siteId === cable.siteAId
-      );
-      if (connAtA) {
-        walkPort(connAtA.portAId);
+      const conn =
+        graph.connections.find(
+          (c) =>
+            c.kind === "cable" &&
+            c.cableId === cable.id &&
+            c.siteId === cable.siteAId
+        ) ??
+        graph.connections.find(
+          (c) => c.kind === "cable" && c.cableId === cable.id
+        );
+      if (conn) {
+        walkPort(conn.portAId);
       } else {
         walkCable(cable.id, cable.siteAId);
       }
@@ -709,17 +740,60 @@ export function traceFromStart(
     if (strand) {
       const cable = graph.cables.get(strand.cableId);
       if (cable) {
-        const spliceAtA = graph.splices.find((sp) => {
-          const sb = graph.spliceBoxes.get(sp.spliceBoxId);
-          return (
-            sb?.siteId === cable.siteAId &&
-            (sp.strandAId === strand.id || sp.strandBId === strand.id)
-          );
-        });
-        if (spliceAtA && cable.siteBId && cable.siteBId !== cable.siteAId) {
-          walkStrand(start.id, cable.siteBId);
+        const intra = isIntraSiteCable(cable);
+        const siteAId = cable.siteAId;
+        const siteBId = cable.siteBId ?? cable.siteAId;
+
+        const captureSubWalk = (fn: () => void): TraceHop[] => {
+          const prevHops = activeHops;
+          const buf: TraceHop[] = [];
+          activeHops = buf;
+          fn();
+          activeHops = prevHops;
+          return buf;
+        };
+
+        visitedStrandSites.add(`${strand.id}:${siteAId}`);
+        visitedStrandSites.add(`${strand.id}:${siteBId}`);
+
+        const startHop = buildStrandHop(strand, cable, siteAId, siteBId);
+
+        // Trace both sides outward from the selected strand / pigtail
+        const side1Hops = captureSubWalk(() =>
+          walkStrandExit(strand, cable, siteAId, undefined, !intra)
+        );
+        const side2Hops = captureSubWalk(() =>
+          walkStrandExit(
+            strand,
+            cable,
+            intra ? siteAId : siteBId,
+            undefined,
+            !intra
+          )
+        );
+
+        const hasFanOut = (chain: TraceHop[]) =>
+          chain.filter(
+            (h) => h.kind === "device_bridge" && h.title.startsWith("Optical Split")
+          ).length > 1;
+
+        const reverseChain = (chain: TraceHop[]) =>
+          [...chain].reverse().map((h) => {
+            if (h.subtitle && h.subtitle.includes(" → ")) {
+              const parts = h.subtitle.split(" → ");
+              if (parts.length === 2) {
+                return { ...h, subtitle: `${parts[1]} → ${parts[0]}` };
+              }
+            }
+            return h;
+          });
+
+        if (!hasFanOut(side1Hops)) {
+          hops.push(...reverseChain(side1Hops), startHop, ...side2Hops);
+        } else if (!hasFanOut(side2Hops)) {
+          hops.push(...reverseChain(side2Hops), startHop, ...side1Hops);
         } else {
-          walkStrand(start.id, cable.siteAId);
+          hops.push(startHop, ...side1Hops, ...side2Hops);
         }
       }
     }

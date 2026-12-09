@@ -197,6 +197,25 @@ describe("topology-rules", () => {
     expect(titles).toContain("Splice in splicebox1");
     expect(titles).toContain("A — white");
     expect(titles).toContain("Terminates at 2-roof");
+
+    // Bidirectional trace starting from the pigtail (strand 2) covers both splice side & equipment port side
+    const pigtailHops = traceFromStart(graph, { type: "strand", id: 2 });
+    const pigtailTitles = pigtailHops.map((h) => h.title);
+    expect(pigtailTitles).toContain("Terminates at 2-roof");
+    expect(pigtailTitles).toContain("A — white");
+    expect(pigtailTitles).toContain("Splice in splicebox1");
+    expect(pigtailTitles).toContain("pigtail (A-white)");
+    expect(pigtailTitles).toContain("fiber media converter : fiber1");
+    expect(pigtailTitles).toContain("switch1 : port5");
+
+    // Bidirectional trace starting from the inter-site strand (strand 1) covers both ends
+    const strandHops = traceFromStart(graph, { type: "strand", id: 1 });
+    const strandTitles = strandHops.map((h) => h.title);
+    expect(strandTitles).toContain("switch1 : port5");
+    expect(strandTitles).toContain("pigtail (A-white)");
+    expect(strandTitles).toContain("Splice in splicebox1");
+    expect(strandTitles).toContain("A — white");
+    expect(strandTitles).toContain("Terminates at 2-roof");
   });
 
   it("supports direct port-to-port ethernet cable tracing across sites", () => {
