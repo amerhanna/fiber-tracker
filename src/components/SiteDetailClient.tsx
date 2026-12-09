@@ -19,7 +19,7 @@ import {
   Unplug,
 } from "lucide-react";
 import { cableCategories, equipmentTypes, portTypes } from "@/db/schema";
-import { formatCableCategory, formatEquipmentType, formatPortType } from "@/lib/colors";
+import { formatCableCategory, formatEquipmentType, formatPortType, isLightHex } from "@/lib/colors";
 import { FiberBadge } from "./FiberBadge";
 import { ModalDialog } from "./ModalDialog";
 import {
@@ -1048,10 +1048,10 @@ export function SiteDetailClient({
                                       onMouseLeave={clearHover}
                                       className={`flex flex-wrap items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs transition ${
                                         highlighted
-                                          ? "bg-blue-50 ring-2 ring-blue-500 shadow-xs border-2 border-blue-500"
+                                          ? "bg-blue-50 ring-2 ring-blue-500 shadow-xs border border-blue-500"
                                           : isUsed
-                                          ? "bg-white border-2 border-slate-700 shadow-2xs"
-                                          : "bg-slate-50 border border-slate-100"
+                                          ? "bg-white border border-black shadow-2xs"
+                                          : "bg-slate-50 border border-slate-200"
                                       }`}
                                     >
                                       <FiberBadge
@@ -1155,15 +1155,24 @@ export function SiteDetailClient({
                                             label: `${cable.name}-${st.label}`,
                                           })
                                         }
-                                        style={{ backgroundColor: st.colorHex }}
-                                        className={`h-6 w-6 rounded-full transition cursor-pointer ${
+                                        className={`inline-flex items-center justify-center rounded-md border bg-white px-2 py-1.5 transition cursor-pointer ${
                                           highlighted
-                                            ? "border-[3px] border-blue-600 ring-2 ring-blue-300 scale-110"
+                                            ? "border-blue-600 bg-blue-50 ring-2 ring-blue-300"
                                             : isUsed
-                                            ? "border-[3px] border-slate-900 shadow-xs hover:scale-110"
-                                            : "border border-slate-300 opacity-75 hover:opacity-100 hover:scale-105"
+                                            ? "border-black hover:bg-slate-50"
+                                            : "border-slate-200 hover:border-slate-400"
                                         }`}
-                                      />
+                                      >
+                                        <span
+                                          aria-hidden="true"
+                                          className={`h-2.5 w-2.5 shrink-0 rounded-full ${
+                                            isLightHex(st.colorHex)
+                                              ? "border border-slate-400"
+                                              : "border border-black/15"
+                                          }`}
+                                          style={{ backgroundColor: st.colorHex }}
+                                        />
+                                      </button>
                                     );
                                   })}
                                 </div>
