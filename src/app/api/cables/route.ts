@@ -98,6 +98,39 @@ export async function POST(req: NextRequest) {
       if (clusterErr) return jsonError(clusterErr, 409);
     }
 
+    const existingAtSite = await db
+      .select({ id: cables.id, name: cables.name })
+      .from(cables)
+      .where(eq(cables.siteAId, body.siteAId));
+    if (
+      existingAtSite.some(
+        (c) => c.name.toLowerCase() === body.name.toLowerCase()
+      )
+    ) {
+      return jsonError(
+        `A pigtail or cable named "${body.name}" already exists at this site.`,
+        409
+      );
+    }
+
+    if (body.category !== "pigtail") {
+      const allCables = await db
+        .select({ id: cables.id, name: cables.name, category: cables.category })
+        .from(cables);
+      if (
+        allCables.some(
+          (c) =>
+            c.category !== "pigtail" &&
+            c.name.toLowerCase() === body.name.toLowerCase()
+        )
+      ) {
+        return jsonError(
+          `A cable named "${body.name}" already exists.`,
+          409
+        );
+      }
+    }
+
     const [res] = await db.insert(cables).values({
       name: body.name,
       category: body.category,

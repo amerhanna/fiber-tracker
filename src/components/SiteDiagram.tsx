@@ -162,81 +162,151 @@ export function SiteDiagram({
               No cables attached to this site.
             </p>
           ) : (
-            detail.cables.map((cable) => (
-              <div
-                key={cable.id}
-                className="rounded-lg border border-slate-200 bg-slate-50 p-3"
-              >
-                <div className="flex items-center justify-between gap-2 mb-2">
-                  <span className="font-mono text-xs font-bold text-slate-900">
-                    {cable.name}
-                  </span>
-                  {cable.remoteSite ? (
-                    <Link
-                      href={`/sites/${cable.remoteSite.id}`}
-                      className="inline-flex items-center gap-1 rounded bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-700 hover:bg-blue-100"
+            (() => {
+              const regularCables = detail.cables.filter(
+                (c) => c.category !== "pigtail"
+              );
+              const pigtailCables = detail.cables.filter(
+                (c) => c.category === "pigtail"
+              );
+              return (
+                <>
+                  {regularCables.map((cable) => (
+                    <div
+                      key={cable.id}
+                      className="rounded-lg border border-slate-200 bg-slate-50 p-3"
                     >
-                      <ArrowRight className="h-3 w-3" />
-                      {cable.remoteSite.name}
-                    </Link>
-                  ) : (
-                    <span className="rounded bg-slate-200 px-2 py-0.5 text-[11px] font-medium text-slate-700">
-                      {formatCableCategory(cable.category)}
-                    </span>
-                  )}
-                </div>
-                {cable.category === "fiber" || cable.category === "pigtail" ? (
-                  <div className="flex flex-wrap gap-1.5">
-                    {cable.strands.map((st) => {
-                      const highlighted = hoveredStrandIds.has(st.id);
-                      return (
+                      <div className="flex items-center justify-between gap-2 mb-2">
+                        <span className="font-mono text-xs font-bold text-slate-900">
+                          {cable.name}
+                        </span>
+                        {cable.remoteSite ? (
+                          <Link
+                            href={`/sites/${cable.remoteSite.id}`}
+                            className="inline-flex items-center gap-1 rounded bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-700 hover:bg-blue-100"
+                          >
+                            <ArrowRight className="h-3 w-3" />
+                            {cable.remoteSite.name}
+                          </Link>
+                        ) : (
+                          <span className="rounded bg-slate-200 px-2 py-0.5 text-[11px] font-medium text-slate-700">
+                            {formatCableCategory(cable.category)}
+                          </span>
+                        )}
+                      </div>
+                      {cable.category === "fiber" ? (
+                        <div className="flex flex-wrap gap-1.5">
+                          {cable.strands.map((st) => {
+                            const highlighted = hoveredStrandIds.has(st.id);
+                            return (
+                              <button
+                                key={st.id}
+                                type="button"
+                                onMouseEnter={() => onHoverStrand(st.id)}
+                                onMouseLeave={onClearHover}
+                                onFocus={() => onHoverStrand(st.id)}
+                                onBlur={onClearHover}
+                                onClick={() =>
+                                  onTraceStrand(
+                                    st.id,
+                                    st.splicedToLabel
+                                      ? `${cable.name} (${st.splicedToLabel})`
+                                      : `${cable.name}-${st.label}`
+                                  )
+                                }
+                                className={`rounded transition ${
+                                  highlighted
+                                    ? "ring-2 ring-blue-500 shadow-xs"
+                                    : "hover:ring-2 hover:ring-blue-400"
+                                }`}
+                              >
+                                <FiberBadge
+                                  cableName={cable.name}
+                                  strandLabel={st.label}
+                                  colorHex={st.colorHex}
+                                  splicedToLabel={st.splicedToLabel}
+                                  splicedToColorHex={st.splicedToColorHex}
+                                  compact
+                                />
+                              </button>
+                            );
+                          })}
+                        </div>
+                      ) : (
                         <button
-                          key={st.id}
                           type="button"
-                          onMouseEnter={() => onHoverStrand(st.id)}
-                          onMouseLeave={onClearHover}
-                          onFocus={() => onHoverStrand(st.id)}
-                          onBlur={onClearHover}
                           onClick={() =>
-                            onTraceStrand(
-                              st.id,
-                              st.splicedToLabel
-                                ? `${cable.name} (${st.splicedToLabel})`
-                                : `${cable.name}-${st.label}`
-                            )
+                            onTraceCable(cable.id, `Cable ${cable.name}`)
                           }
-                          className={`rounded transition ${
-                            highlighted
-                              ? "ring-2 ring-blue-500 shadow-xs"
-                              : "hover:ring-2 hover:ring-blue-400"
-                          }`}
+                          className="inline-flex items-center gap-1.5 rounded border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:border-blue-400"
                         >
-                          <FiberBadge
-                            cableName={cable.name}
-                            strandLabel={st.label}
-                            colorHex={st.colorHex}
-                            splicedToLabel={st.splicedToLabel}
-                            splicedToColorHex={st.splicedToColorHex}
-                            compact
-                          />
+                          <Cable className="h-3.5 w-3.5 text-blue-600" />
+                          <span>{formatCableCategory(cable.category)}</span>
                         </button>
-                      );
-                    })}
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onTraceCable(cable.id, `Cable ${cable.name}`)
-                    }
-                    className="inline-flex items-center gap-1.5 rounded border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:border-blue-400"
-                  >
-                    <Cable className="h-3.5 w-3.5 text-blue-600" />
-                    <span>{formatCableCategory(cable.category)}</span>
-                  </button>
-                )}
-              </div>
-            ))
+                      )}
+                    </div>
+                  ))}
+
+                  {pigtailCables.length > 0 ? (
+                    <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+                      <div className="flex items-center justify-between gap-2 mb-2">
+                        <span className="font-mono text-xs font-bold text-slate-900">
+                          Pigtails ({pigtailCables.length})
+                        </span>
+                        <span className="rounded bg-slate-200 px-2 py-0.5 text-[11px] font-medium text-slate-700">
+                          Pigtails
+                        </span>
+                      </div>
+                      <div className="space-y-1.5">
+                        {pigtailCables.map((cable) => {
+                          const st = cable.strands[0];
+                          if (!st) return null;
+                          const highlighted = hoveredStrandIds.has(st.id);
+                          return (
+                            <div key={cable.id} className="space-y-0.5">
+                              <button
+                                type="button"
+                                onMouseEnter={() => onHoverStrand(st.id)}
+                                onMouseLeave={onClearHover}
+                                onFocus={() => onHoverStrand(st.id)}
+                                onBlur={onClearHover}
+                                onClick={() =>
+                                  onTraceStrand(
+                                    st.id,
+                                    st.splicedToLabel
+                                      ? `${cable.name} (${st.splicedToLabel})`
+                                      : `${cable.name}-${st.label}`
+                                  )
+                                }
+                                className={`rounded transition ${
+                                  highlighted
+                                    ? "ring-2 ring-blue-500 shadow-xs"
+                                    : "hover:ring-2 hover:ring-blue-400"
+                                }`}
+                              >
+                                <FiberBadge
+                                  cableName={cable.name}
+                                  strandLabel={st.label}
+                                  colorHex={st.colorHex}
+                                  splicedToLabel={st.splicedToLabel}
+                                  splicedToColorHex={st.splicedToColorHex}
+                                  compact
+                                />
+                              </button>
+                              {cable.notes ? (
+                                <div className="pl-1 text-[11px] text-slate-600">
+                                  {cable.notes}
+                                </div>
+                              ) : null}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ) : null}
+                </>
+              );
+            })()
           )}
         </div>
 

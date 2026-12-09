@@ -91,6 +91,16 @@ export function SiteDetailClient({
     "red, yellow, blue, green, white"
   );
 
+  // Bulk pigtail creation modal state
+  const [bulkPigtailOpen, setBulkPigtailOpen] = useState(false);
+  const [pigPrefix, setPigPrefix] = useState("pigtail-");
+  const [pigStart, setPigStart] = useState("1");
+  const [pigCount, setPigCount] = useState("4");
+  const [pigDefaultNotes, setPigDefaultNotes] = useState("");
+  const [pigRows, setPigRows] = useState<
+    Array<{ id: string; name: string; notes: string }>
+  >([]);
+
   const [boxModalOpen, setBoxModalOpen] = useState(false);
   const [editingBoxId, setEditingBoxId] = useState<number | null>(null);
   const [boxName, setBoxName] = useState("");
@@ -301,6 +311,66 @@ export function SiteDetailClient({
     }
     const res = await fetch(`/api/cables/${cableId}`, { method: "DELETE" });
     if (res.ok) await refresh();
+  }
+
+  function buildGeneratedPigtailRows(
+    prefix: string,
+    startNum: number,
+    count: number,
+    defaultNotes: string
+  ) {
+    const safeCount = Math.max(1, Math.min(64, count));
+    const safeStart = Math.max(0, startNum);
+    return Array.from({ length: safeCount }, (_, idx) => ({
+      id: `pig-${Date.now()}-${idx}`,
+      name: `${prefix}${safeStart + idx}`,
+      notes: defaultNotes,
+    }));
+  }
+
+  function openBulkPigtailsModal() {
+    setModalError(null);
+    let maxIdx = 0;
+    for (const c of detail.cables) {
+      if (c.category !== "pigtail") continue;
+      const m = /^pigtail-(\d+)$/i.exec(c.name.trim());
+      if (m) maxIdx = Math.max(maxIdx, Number(m[1]));
+    }
+    const nextStart = maxIdx > 0 ? maxIdx + 1 : 1;
+    setPigPrefix("pigtail-");
+    setPigStart(String(nextStart));
+    setPigCount("4");
+    setPigDefaultNotes("");
+    setPigRows(buildGeneratedPigtailRows("pigtail-", nextStart, 4, ""));
+    setBulkPigtailOpen(true);
+  }
+
+  async function handleBulkCreatePigtails(e: React.FormEvent) {
+    e.preventDefault();
+    setSaving(true);
+    setModalError(null);
+    try {
+      const items = pigRows
+        .map((r) => ({ name: r.name.trim(), notes: r.notes.trim() || null }))
+        .filter((r) => r.name.length > 0);
+      const res = await fetch("/api/cables/pigtails/bulk", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          siteId: detail.site.id,
+          items,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setModalError(data.error || "Failed to add pigtails");
+        return;
+      }
+      setBulkPigtailOpen(false);
+      await refresh();
+    } finally {
+      setSaving(false);
+    }
   }
 
   async function handleAddStrand(e: React.FormEvent) {
@@ -649,18 +719,10 @@ export function SiteDetailClient({
           </button>
           <button
             type="button"
-            onClick={() => {
-              setModalError(null);
-              setEditingCableId(null);
-              setCableCategory("pigtail");
-              setCablePreset("pigtail");
-              setCableName("pigtail-");
-              setCableNotes("");
-              setCableModalOpen(true);
-            }}
+            onClick={openBulkPigtailsModal}
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
           >
-            <Plus className="h-3.5 w-3.5" /> Pigtail
+            <Plus className="h-3.5 w-3.5" /> Pigtails
           </button>
           <button
             type="button"
@@ -761,179 +823,325 @@ export function SiteDetailClient({
                 No cables connected to {detail.site.name} yet.
               </p>
             ) : (
-              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-                {detail.cables.map((cable) => (
-                  <div
-                    key={cable.id}
-                    className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono text-sm font-bold text-slate-900">
-                          Cable {cable.name}
-                        </span>
-                        <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
-                          {formatCableCategory(cable.category)}
-                        </span>
-                      </div>
-
-                      <div className="flex items-center gap-2">
-                        {cable.remoteSite ? (
-                          <Link
-                            href={`/sites/${cable.remoteSite.id}`}
-                            className="inline-flex items-center gap-1 rounded-md bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-100"
-                          >
-                            <span>To {cable.remoteSite.name}</span>
-                            <ArrowRight className="h-3 w-3" />
-                          </Link>
-                        ) : (
-                          <span className="rounded-md bg-slate-100 px-2 py-1 text-xs font-medium text-slate-600">
-                            Intra-site ({detail.site.name})
-                          </span>
-                        )}
-                        {cable.category === "fiber" ? (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setModalError(null);
-                              setNewStrandLabel("");
-                              setAddStrandCable({ id: cable.id, name: cable.name });
-                            }}
-                            className="rounded border border-slate-200 px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-50"
-                          >
-                            + Strand
-                          </button>
-                        ) : null}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setModalError(null);
-                            setEditingCableId(cable.id);
-                            setCableName(cable.name);
-                            setCableCategory(
-                              cable.category as (typeof cableCategories)[number]
-                            );
-                            setCableRemoteSiteId(
-                              cable.remoteSite ? String(cable.remoteSite.id) : ""
-                            );
-                            setCableNotes(cable.notes ?? "");
-                            setCableModalOpen(true);
-                          }}
-                          aria-label={`Edit cable ${cable.name}`}
-                          className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-                        >
-                          <Pencil className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteCable(cable.id, cable.name)}
-                          aria-label={`Delete cable ${cable.name}`}
-                          className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    </div>
-
-                    {cable.category === "fiber" || cable.category === "pigtail" ? (
-                      <div className="mt-3 space-y-1.5">
-                        {cable.strands.map((st) => {
-                          const highlighted = hoveredStrandIds.has(st.id);
-                          return (
-                            <div
-                              key={st.id}
-                              onMouseEnter={() => hoverStrand(st.id)}
-                              onMouseLeave={clearHover}
-                              className={`flex flex-wrap items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs transition ${
-                                highlighted
-                                  ? "bg-blue-50 ring-2 ring-blue-500 shadow-xs"
-                                  : "bg-slate-50"
-                              }`}
-                            >
-                              <FiberBadge
-                                cableName={cable.name}
-                                strandLabel={st.label}
-                                colorHex={st.colorHex}
-                                splicedToLabel={st.splicedToLabel}
-                                splicedToColorHex={st.splicedToColorHex}
-                                compact
-                              />
-                              <div className="flex items-center gap-2">
-                                {st.terminationsHere.length > 0 ? (
-                                  <span className="font-mono text-[11px] text-emerald-700">
-                                    {st.terminationsHere
-                                      .map((t) => t.label)
-                                      .join(" · ")}
-                                  </span>
-                                ) : (
-                                  <span className="text-[11px] text-slate-400">
-                                    spare / unterminated here
-                                  </span>
-                                )}
-                                <button
-                                  type="button"
-                                  onFocus={() => hoverStrand(st.id)}
-                                  onBlur={clearHover}
-                                  onClick={() =>
-                                    setTraceTarget({
-                                      type: "strand",
-                                      id: st.id,
-                                      label: st.splicedToLabel
-                                        ? `${cable.name} (${st.splicedToLabel})`
-                                        : `${cable.name}-${st.label}`,
-                                    })
-                                  }
-                                  aria-label={`Trace ${cable.name}-${st.label}`}
-                                  className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] font-medium text-slate-600 hover:border-blue-300 hover:text-blue-700"
-                                >
-                                  <Route className="h-3 w-3" /> Trace
-                                </button>
-                              </div>
+              (() => {
+                const regularCables = detail.cables.filter(
+                  (c) => c.category !== "pigtail"
+                );
+                const pigtailCables = detail.cables.filter(
+                  (c) => c.category === "pigtail"
+                );
+                return (
+                  <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                    {regularCables.map((cable) => (
+                      <div
+                        key={cable.id}
+                        className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <span className="font-mono text-sm font-bold text-slate-900">
+                                Cable {cable.name}
+                              </span>
+                              <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
+                                {formatCableCategory(cable.category)}
+                              </span>
                             </div>
-                          );
-                        })}
+                            {cable.notes ? (
+                              <p className="mt-1 text-xs text-slate-500">
+                                {cable.notes}
+                              </p>
+                            ) : null}
+                          </div>
+
+                          <div className="flex items-center gap-2">
+                            {cable.remoteSite ? (
+                              <Link
+                                href={`/sites/${cable.remoteSite.id}`}
+                                className="inline-flex items-center gap-1 rounded-md bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-100"
+                              >
+                                <span>To {cable.remoteSite.name}</span>
+                                <ArrowRight className="h-3 w-3" />
+                              </Link>
+                            ) : (
+                              <span className="rounded-md bg-slate-100 px-2 py-1 text-xs font-medium text-slate-600">
+                                Intra-site ({detail.site.name})
+                              </span>
+                            )}
+                            {cable.category === "fiber" ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setModalError(null);
+                                  setNewStrandLabel("");
+                                  setAddStrandCable({
+                                    id: cable.id,
+                                    name: cable.name,
+                                  });
+                                }}
+                                className="rounded border border-slate-200 px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-50"
+                              >
+                                + Strand
+                              </button>
+                            ) : null}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setModalError(null);
+                                setEditingCableId(cable.id);
+                                setCableName(cable.name);
+                                setCableCategory(
+                                  cable.category as (typeof cableCategories)[number]
+                                );
+                                setCableRemoteSiteId(
+                                  cable.remoteSite
+                                    ? String(cable.remoteSite.id)
+                                    : ""
+                                );
+                                setCableNotes(cable.notes ?? "");
+                                setCableModalOpen(true);
+                              }}
+                              aria-label={`Edit cable ${cable.name}`}
+                              className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleDeleteCable(cable.id, cable.name)
+                              }
+                              aria-label={`Delete cable ${cable.name}`}
+                              className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+
+                        {cable.category === "fiber" ? (
+                          <div className="mt-3 space-y-1.5">
+                            {cable.strands.map((st) => {
+                              const highlighted = hoveredStrandIds.has(st.id);
+                              return (
+                                <div
+                                  key={st.id}
+                                  onMouseEnter={() => hoverStrand(st.id)}
+                                  onMouseLeave={clearHover}
+                                  className={`flex flex-wrap items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs transition ${
+                                    highlighted
+                                      ? "bg-blue-50 ring-2 ring-blue-500 shadow-xs"
+                                      : "bg-slate-50"
+                                  }`}
+                                >
+                                  <FiberBadge
+                                    cableName={cable.name}
+                                    strandLabel={st.label}
+                                    colorHex={st.colorHex}
+                                    splicedToLabel={st.splicedToLabel}
+                                    splicedToColorHex={st.splicedToColorHex}
+                                    compact
+                                  />
+                                  <div className="flex items-center gap-2">
+                                    {st.terminationsHere.length > 0 ? (
+                                      <span className="font-mono text-[11px] text-emerald-700">
+                                        {st.terminationsHere
+                                          .map((t) => t.label)
+                                          .join(" · ")}
+                                      </span>
+                                    ) : (
+                                      <span className="text-[11px] text-slate-400">
+                                        spare / unterminated here
+                                      </span>
+                                    )}
+                                    <button
+                                      type="button"
+                                      onFocus={() => hoverStrand(st.id)}
+                                      onBlur={clearHover}
+                                      onClick={() =>
+                                        setTraceTarget({
+                                          type: "strand",
+                                          id: st.id,
+                                          label: st.splicedToLabel
+                                            ? `${cable.name} (${st.splicedToLabel})`
+                                            : `${cable.name}-${st.label}`,
+                                        })
+                                      }
+                                      aria-label={`Trace ${cable.name}-${st.label}`}
+                                      className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] font-medium text-slate-600 hover:border-blue-300 hover:text-blue-700"
+                                    >
+                                      <Route className="h-3 w-3" /> Trace
+                                    </button>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        ) : (
+                          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2 text-xs">
+                            <span className="font-medium text-slate-700">
+                              {cable.category === "ethernet"
+                                ? "Ethernet copper link (no fiber strands)"
+                                : cable.category === "fiber_patch"
+                                ? "Fiber patch cord (pre-terminated)"
+                                : "Single non-fiber link"}
+                            </span>
+                            <div className="flex items-center gap-2">
+                              {cable.cableTerminationsHere.length > 0 ? (
+                                <span className="font-mono text-[11px] text-emerald-700">
+                                  {cable.cableTerminationsHere
+                                    .map((t) => t.label)
+                                    .join(" · ")}
+                                </span>
+                              ) : (
+                                <span className="text-[11px] text-slate-400">
+                                  unterminated here
+                                </span>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setTraceTarget({
+                                    type: "cable",
+                                    id: cable.id,
+                                    label: `Cable ${cable.name}`,
+                                  })
+                                }
+                                aria-label={`Trace cable ${cable.name}`}
+                                className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] font-medium text-slate-600 hover:border-blue-300 hover:text-blue-700"
+                              >
+                                <Route className="h-3 w-3" /> Trace
+                              </button>
+                            </div>
+                          </div>
+                        )}
                       </div>
-                    ) : (
-                      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2 text-xs">
-                        <span className="font-medium text-slate-700">
-                          {cable.category === "ethernet"
-                            ? "Ethernet copper link (no fiber strands)"
-                            : cable.category === "fiber_patch"
-                            ? "Fiber patch cord (pre-terminated)"
-                            : "Single non-fiber link"}
-                        </span>
-                        <div className="flex items-center gap-2">
-                          {cable.cableTerminationsHere.length > 0 ? (
-                            <span className="font-mono text-[11px] text-emerald-700">
-                              {cable.cableTerminationsHere
-                                .map((t) => t.label)
-                                .join(" · ")}
+                    ))}
+
+                    {pigtailCables.length > 0 ? (
+                      <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+                        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono text-sm font-bold text-slate-900">
+                              Pigtails ({pigtailCables.length})
                             </span>
-                          ) : (
-                            <span className="text-[11px] text-slate-400">
-                              unterminated here
+                            <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
+                              Pigtails
                             </span>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setTraceTarget({
-                                type: "cable",
-                                id: cable.id,
-                                label: `Cable ${cable.name}`,
-                              })
-                            }
-                            aria-label={`Trace cable ${cable.name}`}
-                            className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] font-medium text-slate-600 hover:border-blue-300 hover:text-blue-700"
-                          >
-                            <Route className="h-3 w-3" /> Trace
-                          </button>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <span className="rounded-md bg-slate-100 px-2 py-1 text-xs font-medium text-slate-600">
+                              Intra-site ({detail.site.name})
+                            </span>
+                            <button
+                              type="button"
+                              onClick={openBulkPigtailsModal}
+                              className="rounded border border-slate-200 px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-50"
+                            >
+                              + Pigtails
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="mt-3 space-y-1.5">
+                          {pigtailCables.map((cable) => {
+                            const st = cable.strands[0];
+                            if (!st) return null;
+                            const highlighted = hoveredStrandIds.has(st.id);
+                            return (
+                              <div
+                                key={cable.id}
+                                onMouseEnter={() => hoverStrand(st.id)}
+                                onMouseLeave={clearHover}
+                                className={`rounded-lg px-2.5 py-2 text-xs transition ${
+                                  highlighted
+                                    ? "bg-blue-50 ring-2 ring-blue-500 shadow-xs"
+                                    : "bg-slate-50"
+                                }`}
+                              >
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <div>
+                                    <FiberBadge
+                                      cableName={cable.name}
+                                      strandLabel={st.label}
+                                      colorHex={st.colorHex}
+                                      splicedToLabel={st.splicedToLabel}
+                                      splicedToColorHex={st.splicedToColorHex}
+                                      compact
+                                    />
+                                    {cable.notes ? (
+                                      <p className="mt-1 pl-1 text-[11px] text-slate-600">
+                                        {cable.notes}
+                                      </p>
+                                    ) : null}
+                                  </div>
+                                  <div className="flex items-center gap-1.5">
+                                    {st.terminationsHere.length > 0 ? (
+                                      <span className="font-mono text-[11px] text-emerald-700 mr-1">
+                                        {st.terminationsHere
+                                          .map((t) => t.label)
+                                          .join(" · ")}
+                                      </span>
+                                    ) : (
+                                      <span className="text-[11px] text-slate-400 mr-1">
+                                        spare / unterminated here
+                                      </span>
+                                    )}
+                                    <button
+                                      type="button"
+                                      onFocus={() => hoverStrand(st.id)}
+                                      onBlur={clearHover}
+                                      onClick={() =>
+                                        setTraceTarget({
+                                          type: "strand",
+                                          id: st.id,
+                                          label: st.splicedToLabel
+                                            ? `${cable.name} (${st.splicedToLabel})`
+                                            : `${cable.name}-${st.label}`,
+                                        })
+                                      }
+                                      aria-label={`Trace ${cable.name}`}
+                                      className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] font-medium text-slate-600 hover:border-blue-300 hover:text-blue-700"
+                                    >
+                                      <Route className="h-3 w-3" /> Trace
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setModalError(null);
+                                        setEditingCableId(cable.id);
+                                        setCableName(cable.name);
+                                        setCableCategory("pigtail");
+                                        setCableRemoteSiteId("");
+                                        setCableNotes(cable.notes ?? "");
+                                        setCableModalOpen(true);
+                                      }}
+                                      aria-label={`Edit pigtail ${cable.name}`}
+                                      className="rounded p-1 text-slate-400 hover:bg-white hover:text-slate-700"
+                                    >
+                                      <Pencil className="h-3 w-3" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleDeleteCable(cable.id, cable.name)
+                                      }
+                                      aria-label={`Delete pigtail ${cable.name}`}
+                                      className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                                    >
+                                      <Trash2 className="h-3 w-3" />
+                                    </button>
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          })}
                         </div>
                       </div>
-                    )}
+                    ) : null}
                   </div>
-                ))}
-              </div>
+                );
+              })()
             )}
           </section>
 
@@ -1653,6 +1861,232 @@ export function SiteDetailClient({
               className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
             >
               {saving ? "Saving..." : editingCableId ? "Save Changes" : "Create"}
+            </button>
+          </div>
+        </form>
+      </ModalDialog>
+
+      {/* Bulk Add Pigtails Modal */}
+      <ModalDialog
+        open={bulkPigtailOpen}
+        onClose={() => setBulkPigtailOpen(false)}
+        title={`Add Pigtails to ${detail.site.name}`}
+        subtitle="Pigtail names only need to be unique within this site. Comments appear under each pigtail name."
+      >
+        <form onSubmit={handleBulkCreatePigtails} className="space-y-4">
+          {modalError ? (
+            <p className="rounded-lg bg-red-50 p-2.5 text-xs text-red-700">
+              {modalError}
+            </p>
+          ) : null}
+
+          <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-slate-700">
+                Quick Batch Generator
+              </span>
+              <div className="flex items-center gap-1">
+                {[1, 4, 8, 12].map((presetNum) => (
+                  <button
+                    key={presetNum}
+                    type="button"
+                    onClick={() => {
+                      setPigCount(String(presetNum));
+                      setPigRows(
+                        buildGeneratedPigtailRows(
+                          pigPrefix,
+                          Number(pigStart) || 1,
+                          presetNum,
+                          pigDefaultNotes
+                        )
+                      );
+                    }}
+                    className={`rounded border px-2 py-0.5 text-[11px] font-medium ${
+                      Number(pigCount) === presetNum
+                        ? "border-blue-600 bg-blue-50 text-blue-700"
+                        : "border-slate-200 bg-white text-slate-600 hover:bg-slate-100"
+                    }`}
+                  >
+                    {presetNum}x
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              <div>
+                <label
+                  htmlFor="pig-prefix"
+                  className="block text-[11px] font-medium text-slate-600 mb-0.5"
+                >
+                  Prefix
+                </label>
+                <input
+                  id="pig-prefix"
+                  value={pigPrefix}
+                  onChange={(e) => setPigPrefix(e.target.value)}
+                  className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="pig-start"
+                  className="block text-[11px] font-medium text-slate-600 mb-0.5"
+                >
+                  Start #
+                </label>
+                <input
+                  id="pig-start"
+                  type="number"
+                  min={0}
+                  value={pigStart}
+                  onChange={(e) => setPigStart(e.target.value)}
+                  className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="pig-count"
+                  className="block text-[11px] font-medium text-slate-600 mb-0.5"
+                >
+                  Count
+                </label>
+                <input
+                  id="pig-count"
+                  type="number"
+                  min={1}
+                  max={64}
+                  value={pigCount}
+                  onChange={(e) => setPigCount(e.target.value)}
+                  className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                />
+              </div>
+            </div>
+            <div className="flex items-end gap-2">
+              <div className="flex-1">
+                <label
+                  htmlFor="pig-default-notes"
+                  className="block text-[11px] font-medium text-slate-600 mb-0.5"
+                >
+                  Default Comment / Label (optional)
+                </label>
+                <input
+                  id="pig-default-notes"
+                  value={pigDefaultNotes}
+                  onChange={(e) => setPigDefaultNotes(e.target.value)}
+                  placeholder="e.g. ODF Tray 1"
+                  className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  setPigRows(
+                    buildGeneratedPigtailRows(
+                      pigPrefix,
+                      Number(pigStart) || 1,
+                      Number(pigCount) || 1,
+                      pigDefaultNotes
+                    )
+                  )
+                }
+                className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+              >
+                Generate
+              </button>
+            </div>
+          </div>
+
+          <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-slate-700">
+                Pigtails to Create ({pigRows.length})
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  setPigRows((prev) => [
+                    ...prev,
+                    {
+                      id: `pig-${Date.now()}-${prev.length}`,
+                      name: `${pigPrefix}${(Number(pigStart) || 1) + prev.length}`,
+                      notes: pigDefaultNotes,
+                    },
+                  ])
+                }
+                className="text-xs font-semibold text-blue-600 hover:text-blue-700"
+              >
+                + Add Row
+              </button>
+            </div>
+            {pigRows.map((row, idx) => (
+              <div key={row.id} className="flex items-center gap-2">
+                <input
+                  type="text"
+                  required
+                  aria-label={`Pigtail ${idx + 1} name`}
+                  value={row.name}
+                  onChange={(e) =>
+                    setPigRows((prev) =>
+                      prev.map((item) =>
+                        item.id === row.id
+                          ? { ...item, name: e.target.value }
+                          : item
+                      )
+                    )
+                  }
+                  placeholder="pigtail-1"
+                  className="w-36 rounded border border-slate-300 px-2.5 py-1.5 font-mono text-xs"
+                />
+                <input
+                  type="text"
+                  aria-label={`Pigtail ${idx + 1} comment`}
+                  value={row.notes}
+                  onChange={(e) =>
+                    setPigRows((prev) =>
+                      prev.map((item) =>
+                        item.id === row.id
+                          ? { ...item, notes: e.target.value }
+                          : item
+                      )
+                    )
+                  }
+                  placeholder="Site label / comment (optional)"
+                  className="flex-1 rounded border border-slate-300 px-2.5 py-1.5 text-xs"
+                />
+                {pigRows.length > 1 ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPigRows((prev) =>
+                        prev.filter((item) => item.id !== row.id)
+                      )
+                    }
+                    aria-label={`Remove pigtail row ${idx + 1}`}
+                    className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                ) : null}
+              </div>
+            ))}
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setBulkPigtailOpen(false)}
+              className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={saving || pigRows.length === 0}
+              className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
+            >
+              {saving
+                ? "Adding..."
+                : `Create ${pigRows.length} Pigtail${pigRows.length === 1 ? "" : "s"}`}
             </button>
           </div>
         </form>

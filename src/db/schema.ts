@@ -131,7 +131,9 @@ export const cables = mysqlTable(
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at").defaultNow().onUpdateNow().notNull(),
   },
-  (table) => [uniqueIndex("cables_name_idx").on(table.name)]
+  (table) => [
+    uniqueIndex("cables_site_a_name_idx").on(table.siteAId, table.name),
+  ]
 );
 
 export const cableStrands = mysqlTable(

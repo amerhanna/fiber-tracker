@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { asc, eq } from "drizzle-orm";
+import { and, asc, eq, ne } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { cableCategories, cables, cableStrands, sites } from "@/db/schema";
@@ -96,9 +96,48 @@ export async function PATCH(
     const clusterErr = validateCableSameCluster(siteA, siteB);
     if (clusterErr) return jsonError(clusterErr, 409);
 
+    const nextName = body.name ?? existing.name;
+    const nextCategory = body.category ?? existing.category;
+
+    const sameSiteOthers = await db
+      .select({ id: cables.id, name: cables.name })
+      .from(cables)
+      .where(and(eq(cables.siteAId, nextSiteAId), ne(cables.id, id)));
+    if (
+      sameSiteOthers.some(
+        (c) => c.name.toLowerCase() === nextName.toLowerCase()
+      )
+    ) {
+      return jsonError(
+        `A pigtail or cable named "${nextName}" already exists at this site.`,
+        409
+      );
+    }
+
+    if (nextCategory !== "pigtail") {
+      const otherCables = await db
+        .select({ id: cables.id, name: cables.name, category: cables.category })
+        .from(cables)
+        .where(ne(cables.id, id));
+      if (
+        otherCables.some(
+          (c) =>
+            c.category !== "pigtail" &&
+            c.name.toLowerCase() === nextName.toLowerCase()
+        )
+      ) {
+        return jsonError(`A cable named "${nextName}" already exists.`, 409);
+      }
+    }
+
     await db.update(cables).set(updates).where(eq(cables.id, id));
     if (body.category === "ethernet" || body.category === "fiber_patch") {
       await db.delete(cableStrands).where(eq(cableStrands.cableId, id));
+    } else if (nextCategory === "pigtail" && body.name !== undefined) {
+      await db
+        .update(cableStrands)
+        .set({ label: body.name })
+        .where(eq(cableStrands.cableId, id));
     }
     const [cable] = await db.select().from(cables).where(eq(cables.id, id));
     return NextResponse.json({ cable });

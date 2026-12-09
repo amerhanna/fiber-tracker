@@ -126,7 +126,23 @@ async function main() {
       );
     }
 
-    // 5. Remove stray fiber strands from non-fiber cables
+    // 5. Scope cable name unique index to (site_a_id, name) so pigtail names can repeat across sites
+    const [cableSiteNameIdx] = await conn.query<mysql.RowDataPacket[]>(
+      "SHOW INDEX FROM `cables` WHERE Key_name = 'cables_site_a_name_idx'"
+    );
+    if (cableSiteNameIdx.length === 0) {
+      await conn.query(
+        "ALTER TABLE `cables` ADD UNIQUE KEY `cables_site_a_name_idx` (`site_a_id`, `name`)"
+      );
+    }
+    const [oldCableNameIdx] = await conn.query<mysql.RowDataPacket[]>(
+      "SHOW INDEX FROM `cables` WHERE Key_name = 'cables_name_idx'"
+    );
+    if (oldCableNameIdx.length > 0) {
+      await conn.query("ALTER TABLE `cables` DROP INDEX `cables_name_idx`");
+    }
+
+    // 6. Remove stray fiber strands from non-fiber cables
     const nonFiberCables = await db
       .select()
       .from(cables)

@@ -3,6 +3,7 @@ import {
   buildAllStrandPaths,
   TopologyGraph,
   traceFromStart,
+  validateBulkPigtailNames,
   validateCableSameCluster,
   validateConnectionPlacement,
   validateSiteClusterMove,
@@ -517,5 +518,28 @@ describe("topology-rules", () => {
       siteMap
     );
     expect(intraOnlyOk).toBeNull();
+  });
+
+  it("validates bulk pigtail names uniquely within a site", () => {
+    expect(
+      validateBulkPigtailNames(
+        [{ name: "pigtail-1" }, { name: "pigtail-2" }],
+        ["A", "pigtail-3"]
+      )
+    ).toBeNull();
+
+    expect(
+      validateBulkPigtailNames(
+        [{ name: "pigtail-1" }, { name: "PIGTAIL-1" }],
+        []
+      )
+    ).toContain("Duplicate pigtail name");
+
+    expect(
+      validateBulkPigtailNames(
+        [{ name: "pigtail-1" }, { name: "pigtail-2" }],
+        ["pigtail-2"]
+      )
+    ).toContain("already exists at this site");
   });
 });

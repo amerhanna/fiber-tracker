@@ -92,6 +92,42 @@ export function validateSiteClusterMove(
   return null;
 }
 
+/**
+ * Validates that all pigtail names in a bulk batch are non-empty, unique
+ * within the batch (case-insensitive), and not already used at the target site.
+ */
+export function validateBulkPigtailNames(
+  items: Array<{ name: string }>,
+  existingNamesAtSite: Iterable<string>
+): string | null {
+  if (items.length === 0) {
+    return "Add at least one pigtail.";
+  }
+
+  const existingLower = new Set<string>();
+  for (const name of existingNamesAtSite) {
+    existingLower.add(name.trim().toLowerCase());
+  }
+
+  const seenInBatch = new Set<string>();
+  for (const item of items) {
+    const trimmed = item.name.trim();
+    if (!trimmed) {
+      return "Every pigtail must have a name.";
+    }
+    const key = trimmed.toLowerCase();
+    if (seenInBatch.has(key)) {
+      return `Duplicate pigtail name "${trimmed}" in batch. Names must be unique within a site.`;
+    }
+    if (existingLower.has(key)) {
+      return `A pigtail or cable named "${trimmed}" already exists at this site.`;
+    }
+    seenInBatch.add(key);
+  }
+
+  return null;
+}
+
 export function countStrandTerminationsAtSite(
   strandId: number,
   siteId: number,
