@@ -2,10 +2,9 @@
 
 Fiber Tracker is a full-stack ISP fiber-optic network, splice-box, and equipment port management application built with Next.js (App Router), React, TypeScript, Tailwind CSS, and Drizzle ORM backed by MySQL. It models clusters, sites, multi-strand cables, fusion splices, equipment ports, and end-to-end optical/copper trace paths behind cookie-based operator authentication.
 
-> **Doc Version:** 1.0.0
-> **Last Updated:** 2026-12-09 23:52 (+02:00)
-> **Architecture Hash:** `sha256:1442ce07727e8485`
-
+> **Doc Version:** 1.1.0
+> **Last Updated:** 2026-12-10 00:38 (+02:00)
+> **Architecture Hash:** `sha256:a936f6426d8fed3a`
 ## Documentation Versioning
 
 This document carries a content-based fingerprint so staleness can be verified without relying on commit hashes.
@@ -34,7 +33,7 @@ This document carries a content-based fingerprint so staleness can be verified w
 - [**`src/`**](src): Application source code, organized into Next.js routes, UI components, database layer, and domain logic.
   - [**`src/app/`**](src/app): Next.js App Router entry points, global styles ([globals.css](src/app/globals.css)), [login/](src/app/login/page.tsx), authenticated [**`(dashboard)/`**](src/app/(dashboard)) pages, and REST [**`api/`**](src/app/api) route handlers.
   - [**`src/components/`**](src/components): Client UI components (`*Client.tsx` page controllers), shared shell ([AppShell.tsx](src/components/AppShell.tsx)), topology visualizations ([SiteDiagram.tsx](src/components/SiteDiagram.tsx), [TraceModal.tsx](src/components/TraceModal.tsx)), and primitives ([ModalDialog.tsx](src/components/ModalDialog.tsx), [FiberBadge.tsx](src/components/FiberBadge.tsx), [PortIcon.tsx](src/components/PortIcon.tsx), [PortBuilder.tsx](src/components/PortBuilder.tsx)).
-  - [**`src/db/`**](src/db): MySQL pool & Drizzle instance ([index.ts](src/db/index.ts)), relational schema ([schema.ts](src/db/schema.ts)), database creation ([setup.ts](src/db/setup.ts)), starter seed ([seed.ts](src/db/seed.ts)), default device templates ([default-templates.ts](src/db/default-templates.ts)), and non-destructive upgrade script ([migrate-patch.ts](src/db/migrate-patch.ts)).
+  - [**`src/db/`**](src/db): MySQL pool & Drizzle instance ([index.ts](src/db/index.ts)), relational schema ([schema.ts](src/db/schema.ts)), database creation ([setup.ts](src/db/setup.ts)), starter seed ([seed.ts](src/db/seed.ts)), default device templates ([default-templates.ts](src/db/default-templates.ts)), and non-destructive upgrade & test-cluster seed script ([migrate-patch.ts](src/db/migrate-patch.ts)).
   - [**`src/lib/`**](src/lib): Pure domain rules & graph tracer ([topology-rules.ts](src/lib/topology-rules.ts)), DB loaders & cascading deletes ([topology-db.ts](src/lib/topology-db.ts)), auth helpers ([auth.ts](src/lib/auth.ts)), API response helpers ([api-helpers.ts](src/lib/api-helpers.ts)), TIA-598 color/label helpers ([colors.ts](src/lib/colors.ts)), and unit tests ([`__tests__/`](src/lib/__tests__/topology-rules.test.ts)).
 - [**`public/`**](public): Static SVG assets served from `/`.
 - [**`scripts/`**](scripts): Tooling scripts, including [project_docs.py](scripts/project_docs.py) for documentation hashing and staleness checks.
@@ -54,7 +53,7 @@ The relational schema in [schema.ts](src/db/schema.ts) models a hierarchical ISP
 ### Graph Tracing & Validation Boundary
 All topology invariants and path-tracing algorithms live as pure TypeScript functions in [topology-rules.ts](src/lib/topology-rules.ts) with zero database imports, while Drizzle queries and aggregations live in [topology-db.ts](src/lib/topology-db.ts):
 - **Termination capacity**: Inter-site strands/cables allow at most 1 termination per site; intra-site strands/cables allow up to 2 within their site. Ethernet cables cannot be spliced (`validateSplicePlacement`), and each port accepts one connection (`validateConnectionPlacement`).
-- **End-to-end tracing**: `traceFromStart` walks ports, connections, strands, splices, `media_converter` single-sibling bridges, and `splitter` input/output fan-out, flagging mismatched fiber colors across splices. `buildAllStrandPaths` computes all connected strand chains for `/strands` and `GET /api/strands/paths`.
+- **End-to-end tracing**: `traceFromStart` and `traceGraphFromStart` (which returns both flat `hops` and a `TraceTreeNode` tree with `isInterSite` metadata for `/api/trace` and [TraceModal.tsx](src/components/TraceModal.tsx)) walk ports, connections, strands, splices, `media_converter` single-sibling bridges, and `splitter` input/output fan-out, flagging mismatched fiber colors across splices. `buildAllStrandPaths` computes all connected strand chains for `/strands` and `GET /api/strands/paths`.
 
 ### Authentication & Request Lifecycle
 - **Sessions**: [auth.ts](src/lib/auth.ts) hashes passwords with `scryptSync` + per-user random salt and signs 7-day HS256 JWTs (`jose`) into the `httpOnly` cookie `ft_session` using `AUTH_SECRET`.

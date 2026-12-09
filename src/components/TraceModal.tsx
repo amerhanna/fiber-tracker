@@ -1,17 +1,24 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
   ArrowDown,
+  ArrowLeft,
+  ArrowRight,
   Cable,
+  ChevronDown,
+  ChevronRight,
+  CornerDownLeft,
+  CornerDownRight,
   Cpu,
   GitMerge,
   MapPin,
   Plug,
 } from "lucide-react";
-import type { TraceHop } from "@/lib/topology-rules";
+import type { TraceHop, TraceTreeNode } from "@/lib/topology-rules";
+import { isLightHex } from "@/lib/colors";
 import { ModalDialog } from "./ModalDialog";
 
 interface TraceModalProps {
@@ -23,11 +30,570 @@ interface TraceModalProps {
   onClose: () => void;
 }
 
+interface LinearSegment {
+  hops: TraceHop[];
+  splitNode: TraceTreeNode | null;
+}
+
+function hopsToLinearTree(hops: TraceHop[]): TraceTreeNode[] {
+  const roots: TraceTreeNode[] = [];
+  let tail: TraceTreeNode | null = null;
+  for (const hop of hops) {
+    const node: TraceTreeNode = { hop, children: [] };
+    if (tail) tail.children.push(node);
+    else roots.push(node);
+    tail = node;
+  }
+  return roots;
+}
+
+function collectLinearSegment(startNode: TraceTreeNode): LinearSegment {
+  const hops: TraceHop[] = [];
+  let cur: TraceTreeNode | undefined = startNode;
+  while (cur) {
+    hops.push(cur.hop);
+    if (cur.children.length === 0) {
+      return { hops, splitNode: null };
+    }
+    if (cur.children.length > 1) {
+      return { hops, splitNode: cur };
+    }
+    cur = cur.children[0];
+  }
+  return { hops, splitNode: null };
+}
+
+function getKindMeta(kind: TraceHop["kind"], isInterSite?: boolean) {
+  if (isInterSite) {
+    return {
+      label: "Link",
+      badgeClass: "bg-sky-100 text-sky-800",
+    };
+  }
+  switch (kind) {
+    case "port":
+      return { label: "Port", badgeClass: "bg-blue-100 text-blue-800" };
+    case "device_bridge":
+      return { label: "Bridge", badgeClass: "bg-indigo-100 text-indigo-800" };
+    case "cable_strand":
+      return { label: "Fiber", badgeClass: "bg-slate-200 text-slate-700" };
+    case "cable":
+      return { label: "Patch", badgeClass: "bg-cyan-100 text-cyan-800" };
+    case "splice":
+      return { label: "Splice", badgeClass: "bg-amber-100 text-amber-800" };
+    case "external":
+      return { label: "External", badgeClass: "bg-emerald-100 text-emerald-800" };
+    case "site_destination":
+      return { label: "End", badgeClass: "bg-slate-200 text-slate-700" };
+  }
+}
+
+type RowGroup =
+  | { type: "site"; siteId: number; siteName: string; hops: TraceHop[] }
+  | { type: "bridge"; hop: TraceHop };
+
+/**
+ * Groups consecutive intra-site hops in visual row order into joined site boxes,
+ * leaving inter-site cables/strands outside as bridge cards between sites.
+ */
+function groupRowItems(visualHops: TraceHop[]): RowGroup[] {
+  const groups: RowGroup[] = [];
+  for (const hop of visualHops) {
+    if (hop.isInterSite) {
+      groups.push({ type: "bridge", hop });
+      continue;
+    }
+    const last = groups[groups.length - 1];
+    if (last && last.type === "site" && last.siteId === hop.siteId) {
+      last.hops.push(hop);
+    } else {
+      groups.push({
+        type: "site",
+        siteId: hop.siteId,
+        siteName: hop.siteName,
+        hops: [hop],
+      });
+    }
+  }
+  return groups;
+}
+
+function useContainerColumns(ref: React.RefObject<HTMLDivElement | null>): number {
+  const [cols, setCols] = useState(4);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const compute = (width: number) => {
+      if (width < 430) return 1;
+      if (width < 660) return 2;
+      if (width < 880) return 3;
+      return 4;
+    };
+    setCols(compute(el.clientWidth));
+    const observer = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        setCols(compute(entry.contentRect.width));
+      }
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [ref]);
+
+  return cols;
+}
+
+function HopIcon({ hop }: { hop: TraceHop }) {
+  if (hop.kind === "port") {
+    return <Cpu className="h-3.5 w-3.5 text-blue-600" />;
+  }
+  if (hop.kind === "device_bridge") {
+    return <GitMerge className="h-3.5 w-3.5 text-indigo-600" />;
+  }
+  if (hop.kind === "cable_strand") {
+    const hex = hop.colorHex || "#64748b";
+    const light = isLightHex(hex);
+    return (
+      <span
+        className={`h-3 w-3 rounded-full ${
+          light ? "border border-slate-400" : "border border-black/20"
+        }`}
+        style={{ backgroundColor: hex }}
+      />
+    );
+  }
+  if (hop.kind === "splice" || hop.kind === "cable") {
+    return <Cable className="h-3.5 w-3.5 text-amber-600" />;
+  }
+  if (hop.kind === "external") {
+    return <Plug className="h-3.5 w-3.5 text-emerald-600" />;
+  }
+  return <MapPin className="h-3.5 w-3.5 text-slate-600" />;
+}
+
+function HopTitle({ hop, onClose }: { hop: TraceHop; onClose: () => void }) {
+  if (hop.kind === "port" && hop.equipmentId && hop.equipmentName) {
+    return (
+      <span className="text-xs font-semibold leading-snug text-slate-900 break-words">
+        <Link
+          href={`/equipment?eq=${hop.equipmentId}`}
+          onClick={onClose}
+          className="text-blue-700 hover:underline"
+        >
+          {hop.equipmentName}
+        </Link>
+        {hop.portName ? ` : ${hop.portName}` : ""}
+      </span>
+    );
+  }
+
+  if (hop.kind === "device_bridge" && hop.equipmentId && hop.equipmentName) {
+    const idx = hop.title.indexOf(hop.equipmentName);
+    if (idx >= 0) {
+      const before = hop.title.slice(0, idx);
+      const after = hop.title.slice(idx + hop.equipmentName.length);
+      return (
+        <span className="text-xs font-semibold leading-snug text-slate-900 break-words">
+          {before}
+          <Link
+            href={`/equipment?eq=${hop.equipmentId}`}
+            onClick={onClose}
+            className="text-blue-700 hover:underline"
+          >
+            {hop.equipmentName}
+          </Link>
+          {after}
+        </span>
+      );
+    }
+  }
+
+  if (
+    (hop.kind === "cable" || hop.kind === "cable_strand") &&
+    hop.cableId &&
+    hop.cableName
+  ) {
+    const idx = hop.title.indexOf(hop.cableName);
+    if (idx >= 0) {
+      const before = hop.title.slice(0, idx);
+      const after = hop.title.slice(idx + hop.cableName.length);
+      return (
+        <span className="text-xs font-semibold leading-snug text-slate-900 break-words">
+          {before}
+          <Link
+            href={`/cables?cable=${hop.cableId}`}
+            onClick={onClose}
+            className="text-blue-700 hover:underline"
+          >
+            {hop.cableName}
+          </Link>
+          {after}
+        </span>
+      );
+    }
+    return (
+      <Link
+        href={`/cables?cable=${hop.cableId}`}
+        onClick={onClose}
+        className="text-xs font-semibold leading-snug text-blue-700 hover:underline break-words"
+      >
+        {hop.title}
+      </Link>
+    );
+  }
+
+  if (hop.kind === "site_destination") {
+    return (
+      <Link
+        href={`/sites/${hop.siteId}`}
+        onClick={onClose}
+        className="text-xs font-semibold leading-snug text-blue-700 hover:underline break-words"
+      >
+        {hop.title}
+      </Link>
+    );
+  }
+
+  return (
+    <span className="text-xs font-semibold leading-snug text-slate-900 break-words">
+      {hop.title}
+    </span>
+  );
+}
+
+function HopCard({
+  hop,
+  onClose,
+  compactWidth,
+}: {
+  hop: TraceHop;
+  onClose: () => void;
+  compactWidth: boolean;
+}) {
+  const meta = getKindMeta(hop.kind, hop.isInterSite);
+  const displaySubtitle =
+    hop.subtitle && !hop.isInterSite
+      ? hop.subtitle.replace(` @ ${hop.siteName}`, "")
+      : hop.subtitle;
+
+  return (
+    <div
+      className={`flex flex-col justify-between gap-1 rounded-lg border p-2.5 shadow-2xs ${
+        compactWidth ? "w-[172px] shrink-0" : "w-full"
+      } ${
+        hop.isInterSite
+          ? "border-dashed border-sky-300 bg-sky-50/80"
+          : "border-slate-200 bg-white"
+      }`}
+    >
+      <div className="flex items-center justify-between gap-1.5">
+        <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded border border-slate-200 bg-slate-50">
+          <HopIcon hop={hop} />
+        </span>
+        <span
+          className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${meta.badgeClass}`}
+        >
+          {meta.label}
+        </span>
+      </div>
+
+      <div className="min-w-0">
+        <HopTitle hop={hop} onClose={onClose} />
+        {displaySubtitle ? (
+          <p className="mt-0.5 text-[11px] leading-tight text-slate-500 break-words">
+            {displaySubtitle}
+          </p>
+        ) : null}
+      </div>
+
+      {hop.mismatchWarning ? (
+        <div className="mt-0.5 inline-flex w-fit items-center gap-1 rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-800">
+          <AlertTriangle className="h-3 w-3 shrink-0" />
+          Cross-color
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function SnakeHopSequence({
+  hops,
+  onClose,
+}: {
+  hops: TraceHop[];
+  onClose: () => void;
+}) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const cols = useContainerColumns(containerRef);
+
+  if (hops.length === 0) return null;
+
+  // Single-column fallback for narrow screens: vertical stack with joined site frames
+  if (cols === 1) {
+    const groups = groupRowItems(hops);
+    return (
+      <div ref={containerRef} className="flex flex-col gap-1.5">
+        {groups.map((group, gIdx) => (
+          <div key={gIdx} className="flex flex-col gap-1.5">
+            {group.type === "bridge" ? (
+              <HopCard hop={group.hop} onClose={onClose} compactWidth={false} />
+            ) : (
+              <div className="rounded-xl border border-slate-200 bg-slate-50/90 p-2">
+                <div className="mb-1.5 flex items-center gap-1.5">
+                  <Link
+                    href={`/sites/${group.siteId}`}
+                    onClick={onClose}
+                    className="inline-flex items-center gap-1 rounded-md bg-white px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-700 border border-slate-200 hover:border-blue-300 hover:text-blue-700"
+                  >
+                    <MapPin className="h-3 w-3 text-slate-500" />
+                    {group.siteName}
+                  </Link>
+                </div>
+                <div className="flex flex-col gap-1">
+                  {group.hops.map((hop, hIdx) => (
+                    <div key={hIdx} className="flex flex-col items-stretch">
+                      <HopCard hop={hop} onClose={onClose} compactWidth={false} />
+                      {hIdx < group.hops.length - 1 ? (
+                        <div className="flex justify-center py-0.5 text-slate-400">
+                          <ArrowDown className="h-3.5 w-3.5" />
+                        </div>
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+            {gIdx < groups.length - 1 ? (
+              <div className="flex justify-center text-slate-400">
+                <ArrowDown className="h-3.5 w-3.5" />
+              </div>
+            ) : null}
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  // Chunk hops into fixed-capacity rows for deterministic L->R / R<-L snake flow
+  const rows: TraceHop[][] = [];
+  for (let i = 0; i < hops.length; i += cols) {
+    rows.push(hops.slice(i, i + cols));
+  }
+
+  return (
+    <div ref={containerRef} className="space-y-1.5">
+      {rows.map((rowHops, rowIdx) => {
+        const isReversed = rowIdx % 2 === 1;
+        const visualHops = isReversed ? [...rowHops].reverse() : rowHops;
+        const groups = groupRowItems(visualHops);
+        const firstHopInRow = rowHops[0];
+        const lastHopInRow = rowHops[rowHops.length - 1];
+        const prevRowLastHop = rowIdx > 0 ? rows[rowIdx - 1][rows[rowIdx - 1].length - 1] : null;
+        const nextRowFirstHop = rowIdx < rows.length - 1 ? rows[rowIdx + 1][0] : null;
+
+        const continuesFromPrev = Boolean(
+          prevRowLastHop &&
+            !prevRowLastHop.isInterSite &&
+            !firstHopInRow.isInterSite &&
+            prevRowLastHop.siteId === firstHopInRow.siteId
+        );
+        const continuesToNext = Boolean(
+          nextRowFirstHop &&
+            !lastHopInRow.isInterSite &&
+            !nextRowFirstHop.isInterSite &&
+            lastHopInRow.siteId === nextRowFirstHop.siteId
+        );
+
+        const FlowArrow = isReversed ? ArrowLeft : ArrowRight;
+
+        return (
+          <div key={rowIdx} className="flex flex-col">
+            <div
+              className={`flex flex-nowrap items-stretch gap-1.5 ${
+                isReversed ? "justify-end" : "justify-start"
+              }`}
+            >
+              {groups.map((group, gIdx) => {
+                const isFirstGroup = gIdx === 0;
+                const isLastGroup = gIdx === groups.length - 1;
+                const showContBadge =
+                  group.type === "site" &&
+                  ((!isReversed && isFirstGroup && continuesFromPrev) ||
+                    (isReversed && isLastGroup && continuesFromPrev));
+
+                return (
+                  <div key={gIdx} className="flex items-center gap-1.5">
+                    {group.type === "bridge" ? (
+                      <div className="flex flex-col justify-center">
+                        <HopCard hop={group.hop} onClose={onClose} compactWidth />
+                      </div>
+                    ) : (
+                      <div className="flex flex-col rounded-xl border border-slate-200/90 bg-slate-100/75 px-2.5 pb-2.5 pt-2">
+                        <div className="mb-1.5 flex items-center justify-between gap-2">
+                          <Link
+                            href={`/sites/${group.siteId}`}
+                            onClick={onClose}
+                            className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-700 hover:border-blue-300 hover:text-blue-700 transition-colors"
+                          >
+                            <MapPin className="h-3 w-3 text-blue-600" />
+                            <span>{group.siteName}</span>
+                          </Link>
+                          {showContBadge ? (
+                            <span className="text-[10px] font-medium text-slate-400">
+                              cont.
+                            </span>
+                          ) : null}
+                          {((!isReversed && isLastGroup && continuesToNext) ||
+                            (isReversed && isFirstGroup && continuesToNext)) &&
+                          !showContBadge ? (
+                            <span className="text-[10px] font-medium text-slate-400">
+                              ↘ next row
+                            </span>
+                          ) : null}
+                        </div>
+                        <div className="flex flex-nowrap items-center gap-1.5">
+                          {group.hops.map((hop, hIdx) => (
+                            <div key={hIdx} className="flex items-center gap-1.5">
+                              <HopCard hop={hop} onClose={onClose} compactWidth />
+                              {hIdx < group.hops.length - 1 ? (
+                                <FlowArrow
+                                  className="h-4 w-4 shrink-0 text-slate-400"
+                                  aria-hidden="true"
+                                />
+                              ) : null}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {gIdx < groups.length - 1 ? (
+                      <FlowArrow
+                        className="h-4 w-4 shrink-0 text-slate-400"
+                        aria-hidden="true"
+                      />
+                    ) : null}
+                  </div>
+                );
+              })}
+            </div>
+
+            {rowIdx < rows.length - 1 ? (
+              <div
+                className={`flex py-0.5 text-slate-400 ${
+                  isReversed ? "justify-start pl-16" : "justify-end pr-16"
+                }`}
+              >
+                {isReversed ? (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-medium text-slate-500">
+                    <CornerDownRight className="h-3.5 w-3.5 text-blue-500" />
+                    <span>next row</span>
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-medium text-slate-500">
+                    <span>loop</span>
+                    <CornerDownLeft className="h-3.5 w-3.5 text-blue-500" />
+                  </span>
+                )}
+              </div>
+            ) : null}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function SplitterBranchItem({
+  branch,
+  index,
+  onClose,
+}: {
+  branch: TraceTreeNode;
+  index: number;
+  onClose: () => void;
+}) {
+  const [expanded, setExpanded] = useState(true);
+  const isSplitBridge =
+    branch.hop.kind === "device_bridge" &&
+    branch.hop.title.startsWith("Optical Split");
+
+  const branchLabel = isSplitBridge
+    ? branch.hop.subtitle || `Output ${index + 1}`
+    : "Upstream feeder";
+
+  const contentRoots = isSplitBridge ? branch.children : [branch];
+
+  return (
+    <div className="relative pl-5">
+      <span
+        aria-hidden="true"
+        className="absolute left-0 top-3 h-px w-4 bg-indigo-300"
+      />
+      <div className="mb-1.5 flex items-center gap-2">
+        <button
+          type="button"
+          onClick={() => setExpanded((v) => !v)}
+          className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold transition-colors ${
+            isSplitBridge
+              ? "border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100"
+              : "border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200"
+          }`}
+        >
+          {expanded ? (
+            <ChevronDown className="h-3 w-3" />
+          ) : (
+            <ChevronRight className="h-3 w-3" />
+          )}
+          <GitMerge className="h-3 w-3" />
+          <span className="font-mono">{branchLabel}</span>
+        </button>
+      </div>
+      {expanded ? (
+        <div className="space-y-3">
+          {contentRoots.map((childRoot, idx) => (
+            <TraceTreeBranch key={idx} node={childRoot} onClose={onClose} />
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function TraceTreeBranch({
+  node,
+  onClose,
+}: {
+  node: TraceTreeNode;
+  onClose: () => void;
+}) {
+  const { hops, splitNode } = collectLinearSegment(node);
+
+  return (
+    <div className="space-y-2.5">
+      <SnakeHopSequence hops={hops} onClose={onClose} />
+      {splitNode && splitNode.children.length > 0 ? (
+        <div className="ml-3 border-l-2 border-indigo-200 pt-1 space-y-3">
+          {splitNode.children.map((branch, idx) => (
+            <SplitterBranchItem
+              key={`${branch.hop.kind}-${idx}`}
+              branch={branch}
+              index={idx}
+              onClose={onClose}
+            />
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 export function TraceModal({ target, onClose }: TraceModalProps) {
   const targetKey = target ? `${target.type}:${target.id}` : null;
   const [result, setResult] = useState<{
     key: string;
     hops: TraceHop[];
+    tree: TraceTreeNode[];
     error: string | null;
   } | null>(null);
 
@@ -45,7 +611,12 @@ export function TraceModal({ target, onClose }: TraceModalProps) {
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || "Failed to trace path");
         if (active) {
-          setResult({ key: targetKey, hops: data.hops ?? [], error: null });
+          const hops: TraceHop[] = data.hops ?? [];
+          const tree: TraceTreeNode[] =
+            Array.isArray(data.tree) && data.tree.length > 0
+              ? data.tree
+              : hopsToLinearTree(hops);
+          setResult({ key: targetKey, hops, tree, error: null });
         }
       })
       .catch((err) => {
@@ -53,6 +624,7 @@ export function TraceModal({ target, onClose }: TraceModalProps) {
           setResult({
             key: targetKey,
             hops: [],
+            tree: [],
             error: err instanceof Error ? err.message : "Trace error",
           });
         }
@@ -65,165 +637,30 @@ export function TraceModal({ target, onClose }: TraceModalProps) {
   const loading = Boolean(targetKey) && result?.key !== targetKey;
   const error = result?.key === targetKey ? result.error : null;
   const hops = result?.key === targetKey ? result.hops : [];
-
-  function renderHopTitle(hop: TraceHop) {
-    if (hop.kind === "port" && hop.equipmentId && hop.equipmentName) {
-      return (
-        <span className="text-sm font-semibold text-slate-900">
-          <Link
-            href={`/equipment?eq=${hop.equipmentId}`}
-            onClick={onClose}
-            className="text-blue-700 hover:underline"
-          >
-            {hop.equipmentName}
-          </Link>
-          {hop.portName ? ` : ${hop.portName}` : ""}
-        </span>
-      );
-    }
-
-    if (hop.kind === "device_bridge" && hop.equipmentId && hop.equipmentName) {
-      const idx = hop.title.indexOf(hop.equipmentName);
-      if (idx >= 0) {
-        const before = hop.title.slice(0, idx);
-        const after = hop.title.slice(idx + hop.equipmentName.length);
-        return (
-          <span className="text-sm font-semibold text-slate-900">
-            {before}
-            <Link
-              href={`/equipment?eq=${hop.equipmentId}`}
-              onClick={onClose}
-              className="text-blue-700 hover:underline"
-            >
-              {hop.equipmentName}
-            </Link>
-            {after}
-          </span>
-        );
-      }
-    }
-
-    if (
-      (hop.kind === "cable" || hop.kind === "cable_strand") &&
-      hop.cableId &&
-      hop.cableName
-    ) {
-      const idx = hop.title.indexOf(hop.cableName);
-      if (idx >= 0) {
-        const before = hop.title.slice(0, idx);
-        const after = hop.title.slice(idx + hop.cableName.length);
-        return (
-          <span className="text-sm font-semibold text-slate-900">
-            {before}
-            <Link
-              href={`/cables?cable=${hop.cableId}`}
-              onClick={onClose}
-              className="text-blue-700 hover:underline"
-            >
-              {hop.cableName}
-            </Link>
-            {after}
-          </span>
-        );
-      }
-      return (
-        <Link
-          href={`/cables?cable=${hop.cableId}`}
-          onClick={onClose}
-          className="text-sm font-semibold text-blue-700 hover:underline"
-        >
-          {hop.title}
-        </Link>
-      );
-    }
-
-    if (hop.kind === "site_destination") {
-      return (
-        <Link
-          href={`/sites/${hop.siteId}`}
-          onClick={onClose}
-          className="text-sm font-semibold text-blue-700 hover:underline"
-        >
-          {hop.title}
-        </Link>
-      );
-    }
-
-    return <span className="text-sm font-semibold text-slate-900">{hop.title}</span>;
-  }
+  const tree = result?.key === targetKey ? result.tree : [];
 
   return (
     <ModalDialog
       open={Boolean(target)}
       onClose={onClose}
       title={target ? `Signal Path Trace: ${target.label}` : "Signal Path Trace"}
-      subtitle="Click any site, equipment, or cable name in the trace to open its view."
-      maxWidthClass="max-w-xl"
+      subtitle="Follow left-to-right then right-to-left per row. Same-site hops are grouped; click any site, device, or cable to open it."
+      maxWidthClass="max-w-5xl"
     >
       {loading ? (
-        <p className="py-6 text-center text-sm text-slate-500">Tracing path...</p>
+        <p className="py-8 text-center text-sm text-slate-500">Tracing path...</p>
       ) : error ? (
         <p className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>
       ) : hops.length === 0 ? (
-        <p className="py-6 text-center text-sm text-slate-500">
+        <p className="py-8 text-center text-sm text-slate-500">
           No active connections found from this endpoint.
         </p>
       ) : (
-        <ol className="space-y-2">
-          {hops.map((hop, idx) => (
-            <li key={`${hop.kind}-${idx}`} className="flex flex-col items-stretch">
-              <div className="flex items-start gap-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3">
-                <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-white border border-slate-200 text-slate-700">
-                  {hop.kind === "port" && <Cpu className="h-4 w-4 text-blue-600" />}
-                  {hop.kind === "device_bridge" && (
-                    <GitMerge className="h-4 w-4 text-indigo-600" />
-                  )}
-                  {hop.kind === "cable_strand" && (
-                    <span
-                      className="h-3.5 w-3.5 rounded-full border border-slate-400"
-                      style={{ backgroundColor: hop.colorHex || "#64748b" }}
-                    />
-                  )}
-                  {(hop.kind === "splice" || hop.kind === "cable") && (
-                    <Cable className="h-4 w-4 text-amber-600" />
-                  )}
-                  {hop.kind === "external" && (
-                    <Plug className="h-4 w-4 text-emerald-600" />
-                  )}
-                  {hop.kind === "site_destination" && (
-                    <MapPin className="h-4 w-4 text-slate-600" />
-                  )}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    {renderHopTitle(hop)}
-                    <Link
-                      href={`/sites/${hop.siteId}`}
-                      onClick={onClose}
-                      className="rounded bg-slate-200/80 px-1.5 py-0.5 font-mono text-[11px] text-slate-700 hover:bg-blue-100 hover:text-blue-800 transition-colors"
-                    >
-                      {hop.siteName}
-                    </Link>
-                  </div>
-                  {hop.subtitle ? (
-                    <p className="mt-0.5 text-xs text-slate-600">{hop.subtitle}</p>
-                  ) : null}
-                  {hop.mismatchWarning ? (
-                    <p className="mt-1 inline-flex items-center gap-1 rounded bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-800 border border-amber-200">
-                      <AlertTriangle className="h-3 w-3" />
-                      Cross-color splice
-                    </p>
-                  ) : null}
-                </div>
-              </div>
-              {idx < hops.length - 1 ? (
-                <div className="flex justify-center py-0.5 text-slate-400">
-                  <ArrowDown className="h-3.5 w-3.5" />
-                </div>
-              ) : null}
-            </li>
+        <div className="space-y-4">
+          {tree.map((root, idx) => (
+            <TraceTreeBranch key={idx} node={root} onClose={onClose} />
           ))}
-        </ol>
+        </div>
       )}
     </ModalDialog>
   );

@@ -368,6 +368,9 @@ export interface TraceHop {
     | "site_destination";
   siteId: number;
   siteName: string;
+  isInterSite?: boolean;
+  farSiteId?: number;
+  farSiteName?: string;
   title: string;
   subtitle?: string;
   colorHex?: string;
@@ -384,6 +387,16 @@ export interface TraceHop {
   spliceBoxName?: string;
 }
 
+export interface TraceTreeNode {
+  hop: TraceHop;
+  children: TraceTreeNode[];
+}
+
+export interface TraceResult {
+  hops: TraceHop[];
+  tree: TraceTreeNode[];
+}
+
 export function traceFromStart(
   graph: TopologyGraph,
   start:
@@ -391,8 +404,23 @@ export function traceFromStart(
     | { type: "strand"; id: number }
     | { type: "cable"; id: number }
 ): TraceHop[] {
+  return traceGraphFromStart(graph, start).hops;
+}
+
+export function traceGraphFromStart(
+  graph: TopologyGraph,
+  start:
+    | { type: "port"; id: number }
+    | { type: "strand"; id: number }
+    | { type: "cable"; id: number }
+): TraceResult {
   const hops: TraceHop[] = [];
-  let activeHops = hops;
+  let activeCollector: {
+    hops: TraceHop[];
+    roots: TraceTreeNode[];
+    tail: TraceTreeNode | null;
+  } = { hops, roots: [], tail: null };
+
   const visitedPorts = new Set<number>();
   const visitedSplices = new Set<number>();
   const visitedStrandSites = new Set<string>();
@@ -402,6 +430,31 @@ export function traceFromStart(
     return graph.sites.get(siteId)?.name ?? `Site #${siteId}`;
   }
 
+  function pushHop(hop: TraceHop): TraceTreeNode {
+    const node: TraceTreeNode = { hop, children: [] };
+    activeCollector.hops.push(hop);
+    if (activeCollector.tail) {
+      activeCollector.tail.children.push(node);
+    } else {
+      activeCollector.roots.push(node);
+    }
+    activeCollector.tail = node;
+    return node;
+  }
+
+  function captureSubWalk(fn: () => void) {
+    const prev = activeCollector;
+    const sub = {
+      hops: [] as TraceHop[],
+      roots: [] as TraceTreeNode[],
+      tail: null as TraceTreeNode | null,
+    };
+    activeCollector = sub;
+    fn();
+    activeCollector = prev;
+    return sub;
+  }
+
   function buildStrandHop(
     strand: { id: number; cableId: number; label: string; colorHex: string },
     cable: { id: number; name: string; category: string; siteAId: number; siteBId: number | null },
@@ -409,6 +462,7 @@ export function traceFromStart(
     farSiteId: number
   ): TraceHop {
     const isIntra = isIntraSiteCable(cable);
+    const isInterSite = !isIntra && farSiteId !== enteredAtSiteId;
     const isPigtail = cable.category === "pigtail";
     let splicedPeerLabel: string | null = null;
     let splicedPeerColorHex: string | null = null;
@@ -431,6 +485,9 @@ export function traceFromStart(
       kind: "cable_strand",
       siteId: enteredAtSiteId,
       siteName: getSiteName(enteredAtSiteId),
+      isInterSite,
+      farSiteId: isInterSite ? farSiteId : undefined,
+      farSiteName: isInterSite ? getSiteName(farSiteId) : undefined,
       title: splicedPeerLabel
         ? `${cable.name} (${splicedPeerLabel})`
         : `${cable.name} — ${strand.label}`,
@@ -458,7 +515,7 @@ export function traceFromStart(
     const eq = graph.equipment.get(port.equipmentId);
     if (!eq) return;
 
-    activeHops.push({
+    const portNode = pushHop({
       kind: "port",
       siteId: eq.siteId,
       siteName: getSiteName(eq.siteId),
@@ -478,7 +535,7 @@ export function traceFromStart(
 
     if (conn) {
       if (conn.kind === "external") {
-        activeHops.push({
+        pushHop({
           kind: "external",
           siteId: conn.siteId,
           siteName: getSiteName(conn.siteId),
@@ -500,7 +557,7 @@ export function traceFromStart(
         (p) => p.equipmentId === eq.id && p.id !== portId && !visitedPorts.has(p.id)
       );
       if (siblingPorts.length === 1) {
-        activeHops.push({
+        pushHop({
           kind: "device_bridge",
           siteId: eq.siteId,
           siteName: getSiteName(eq.siteId),
@@ -532,20 +589,24 @@ export function traceFromStart(
               )
           );
           for (const outPort of outputs) {
-            activeHops.push({
-              kind: "device_bridge",
-              siteId: eq.siteId,
-              siteName: getSiteName(eq.siteId),
-              title: `Optical Split (${eq.name})`,
-              subtitle: `${inputPort.name} → ${outPort.name}`,
-              equipmentId: eq.id,
-              equipmentName: eq.name,
+            const branch = captureSubWalk(() => {
+              pushHop({
+                kind: "device_bridge",
+                siteId: eq.siteId,
+                siteName: getSiteName(eq.siteId),
+                title: `Optical Split (${eq.name})`,
+                subtitle: `${inputPort.name} → ${outPort.name}`,
+                equipmentId: eq.id,
+                equipmentName: eq.name,
+              });
+              walkPort(outPort.id);
             });
-            walkPort(outPort.id);
+            portNode.children.push(...branch.roots);
+            activeCollector.hops.push(...branch.hops);
           }
         } else if (port.id !== inputPort.id && !visitedPorts.has(inputPort.id)) {
           // Arrived at a splitter output: trace upstream only through the input port
-          activeHops.push({
+          pushHop({
             kind: "device_bridge",
             siteId: eq.siteId,
             siteName: getSiteName(eq.siteId),
@@ -578,11 +639,15 @@ export function traceFromStart(
       : cable.siteAId === enteredAtSiteId
       ? (cable.siteBId ?? enteredAtSiteId)
       : cable.siteAId;
+    const isInterSite = !isIntra && emergeSiteId !== enteredAtSiteId;
 
-    activeHops.push({
+    pushHop({
       kind: "cable",
       siteId: enteredAtSiteId,
       siteName: getSiteName(enteredAtSiteId),
+      isInterSite,
+      farSiteId: isInterSite ? emergeSiteId : undefined,
+      farSiteName: isInterSite ? getSiteName(emergeSiteId) : undefined,
       title: `Cable ${cable.name} (${cable.category})`,
       subtitle: isIntra
         ? `Intra-site @ ${getSiteName(enteredAtSiteId)}`
@@ -605,7 +670,7 @@ export function traceFromStart(
     }
 
     if (!isIntra && emergeSiteId !== enteredAtSiteId) {
-      activeHops.push({
+      pushHop({
         kind: "site_destination",
         siteId: emergeSiteId,
         siteName: getSiteName(emergeSiteId),
@@ -642,7 +707,7 @@ export function traceFromStart(
         cable.category === "fiber" &&
         graph.cables.get(nextStrand.cableId)?.category === "fiber";
 
-      activeHops.push({
+      pushHop({
         kind: "splice",
         siteId: sb.siteId,
         siteName: getSiteName(sb.siteId),
@@ -671,7 +736,7 @@ export function traceFromStart(
     }
 
     if (emitDestinationIfOpen && !isIntra) {
-      activeHops.push({
+      pushHop({
         kind: "site_destination",
         siteId: emergeSiteId,
         siteName: getSiteName(emergeSiteId),
@@ -702,7 +767,7 @@ export function traceFromStart(
       ? (cable.siteBId ?? enteredAtSiteId)
       : cable.siteAId;
 
-    activeHops.push(buildStrandHop(strand, cable, enteredAtSiteId, farSiteId));
+    pushHop(buildStrandHop(strand, cable, enteredAtSiteId, farSiteId));
 
     const emergeSiteId = isIntra ? enteredAtSiteId : farSiteId;
     walkStrandExit(
@@ -744,25 +809,16 @@ export function traceFromStart(
         const siteAId = cable.siteAId;
         const siteBId = cable.siteBId ?? cable.siteAId;
 
-        const captureSubWalk = (fn: () => void): TraceHop[] => {
-          const prevHops = activeHops;
-          const buf: TraceHop[] = [];
-          activeHops = buf;
-          fn();
-          activeHops = prevHops;
-          return buf;
-        };
-
         visitedStrandSites.add(`${strand.id}:${siteAId}`);
         visitedStrandSites.add(`${strand.id}:${siteBId}`);
 
         const startHop = buildStrandHop(strand, cable, siteAId, siteBId);
 
         // Trace both sides outward from the selected strand / pigtail
-        const side1Hops = captureSubWalk(() =>
+        const side1 = captureSubWalk(() =>
           walkStrandExit(strand, cable, siteAId, undefined, !intra)
         );
-        const side2Hops = captureSubWalk(() =>
+        const side2 = captureSubWalk(() =>
           walkStrandExit(
             strand,
             cable,
@@ -772,34 +828,81 @@ export function traceFromStart(
           )
         );
 
-        const hasFanOut = (chain: TraceHop[]) =>
-          chain.filter(
-            (h) => h.kind === "device_bridge" && h.title.startsWith("Optical Split")
-          ).length > 1;
+        const isLinearTree = (roots: TraceTreeNode[]): boolean => {
+          if (roots.length > 1) return false;
+          let cur = roots[0];
+          while (cur) {
+            if (cur.children.length > 1) return false;
+            cur = cur.children[0];
+          }
+          return true;
+        };
+
+        const reverseHop = (h: TraceHop): TraceHop => {
+          let next = h;
+          if (next.subtitle && next.subtitle.includes(" → ")) {
+            const parts = next.subtitle.split(" → ");
+            if (parts.length === 2) {
+              next = { ...next, subtitle: `${parts[1]} → ${parts[0]}` };
+            }
+          }
+          if (next.isInterSite && next.farSiteId && next.farSiteName) {
+            next = {
+              ...next,
+              siteId: next.farSiteId,
+              siteName: next.farSiteName,
+              farSiteId: next.siteId,
+              farSiteName: next.siteName,
+              subtitle: `${next.farSiteName} ↔ ${next.siteName}`,
+            };
+          }
+          return next;
+        };
 
         const reverseChain = (chain: TraceHop[]) =>
-          [...chain].reverse().map((h) => {
-            if (h.subtitle && h.subtitle.includes(" → ")) {
-              const parts = h.subtitle.split(" → ");
-              if (parts.length === 2) {
-                return { ...h, subtitle: `${parts[1]} → ${parts[0]}` };
-              }
-            }
-            return h;
-          });
+          [...chain].reverse().map(reverseHop);
 
-        if (!hasFanOut(side1Hops)) {
-          hops.push(...reverseChain(side1Hops), startHop, ...side2Hops);
-        } else if (!hasFanOut(side2Hops)) {
-          hops.push(...reverseChain(side2Hops), startHop, ...side1Hops);
+        const chainToTree = (list: TraceHop[]) => {
+          const roots: TraceTreeNode[] = [];
+          let tail: TraceTreeNode | null = null;
+          for (const h of list) {
+            const node: TraceTreeNode = { hop: h, children: [] };
+            if (tail) tail.children.push(node);
+            else roots.push(node);
+            tail = node;
+          }
+          return { roots, tail };
+        };
+
+        if (isLinearTree(side1.roots)) {
+          const rev1 = reverseChain(side1.hops);
+          const prefix = chainToTree([...rev1, startHop]);
+          if (prefix.tail) {
+            prefix.tail.children.push(...side2.roots);
+          }
+          activeCollector.roots = prefix.roots;
+          hops.push(...rev1, startHop, ...side2.hops);
+        } else if (isLinearTree(side2.roots)) {
+          const rev2 = reverseChain(side2.hops);
+          const prefix = chainToTree([...rev2, startHop]);
+          if (prefix.tail) {
+            prefix.tail.children.push(...side1.roots);
+          }
+          activeCollector.roots = prefix.roots;
+          hops.push(...rev2, startHop, ...side1.hops);
         } else {
-          hops.push(startHop, ...side1Hops, ...side2Hops);
+          const startNode: TraceTreeNode = {
+            hop: startHop,
+            children: [...side1.roots, ...side2.roots],
+          };
+          activeCollector.roots = [startNode];
+          hops.push(startHop, ...side1.hops, ...side2.hops);
         }
       }
     }
   }
 
-  return hops;
+  return { hops, tree: activeCollector.roots };
 }
 
 export interface StrandPathNode {

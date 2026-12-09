@@ -95,7 +95,9 @@ export function ModalDialog({
               <X className="h-4 w-4" />
             </button>
           </div>
-          <div className="max-h-[80vh] overflow-y-auto px-5 py-4">{children}</div>
+          <div className="max-h-[82dvh] overflow-y-auto overscroll-contain [scrollbar-gutter:stable] px-5 py-4">
+            {children}
+          </div>
         </div>
       ) : null}
     </dialog>

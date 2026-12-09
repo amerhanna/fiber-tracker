@@ -3,6 +3,7 @@ import {
   buildAllStrandPaths,
   TopologyGraph,
   traceFromStart,
+  traceGraphFromStart,
   validateBulkPigtailNames,
   validateCableSameCluster,
   validateConnectionPlacement,
@@ -578,5 +579,107 @@ describe("topology-rules", () => {
         ["pigtail-2"]
       )
     ).toContain("already exists at this site");
+  });
+
+  it("builds a branched trace tree for cascaded splitters and marks inter-site hops", () => {
+    const graph: TopologyGraph = {
+      sites: new Map([
+        [1, { id: 1, name: "olt-pop" }],
+        [2, { id: 2, name: "splitter-hub" }],
+        [3, { id: 3, name: "edge-b" }],
+      ]),
+      cables: new Map([
+        [10, { id: 10, name: "FEED-1", category: "fiber", siteAId: 1, siteBId: 2 }],
+        [11, { id: 11, name: "pt-in", category: "pigtail", siteAId: 2, siteBId: 2 }],
+        [12, { id: 12, name: "patch-1", category: "fiber_patch", siteAId: 2, siteBId: 2 }],
+        [13, { id: 13, name: "patch-cascade", category: "fiber_patch", siteAId: 2, siteBId: 2 }],
+        [14, { id: 14, name: "pt-drop", category: "pigtail", siteAId: 2, siteBId: 2 }],
+        [15, { id: 15, name: "DROP-1", category: "fiber", siteAId: 2, siteBId: 3 }],
+      ]),
+      strands: new Map([
+        [1, { id: 1, cableId: 10, label: "blue", colorHex: "#2563eb" }],
+        [2, { id: 2, cableId: 11, label: "pt-in", colorHex: "#e2e8f0" }],
+        [3, { id: 3, cableId: 14, label: "pt-drop", colorHex: "#e2e8f0" }],
+        [4, { id: 4, cableId: 15, label: "green", colorHex: "#16a34a" }],
+      ]),
+      spliceBoxes: new Map([[1, { id: 1, siteId: 2, name: "hub-box" }]]),
+      splices: [
+        { id: 1, spliceBoxId: 1, strandAId: 1, strandBId: 2, tray: "1" },
+        { id: 2, spliceBoxId: 1, strandAId: 3, strandBId: 4, tray: "2" },
+      ],
+      equipment: new Map([
+        [1, { id: 1, siteId: 2, name: "splitter-1", type: "splitter" }],
+        [2, { id: 2, siteId: 2, name: "splitter-2", type: "splitter" }],
+        [3, { id: 3, siteId: 2, name: "ont-local", type: "ont" }],
+        [4, { id: 4, siteId: 2, name: "ont-sub", type: "ont" }],
+      ]),
+      ports: new Map([
+        [100, { id: 100, equipmentId: 1, name: "in", portType: "direct_fiber" }],
+        [101, { id: 101, equipmentId: 1, name: "out1", portType: "direct_fiber" }],
+        [102, { id: 102, equipmentId: 1, name: "out2", portType: "direct_fiber" }],
+        [200, { id: 200, equipmentId: 2, name: "in", portType: "direct_fiber" }],
+        [201, { id: 201, equipmentId: 2, name: "out1", portType: "direct_fiber" }],
+        [202, { id: 202, equipmentId: 2, name: "out2", portType: "direct_fiber" }],
+        [300, { id: 300, equipmentId: 3, name: "fiber1", portType: "direct_fiber" }],
+        [400, { id: 400, equipmentId: 4, name: "fiber1", portType: "direct_fiber" }],
+      ]),
+      connections: [
+        { id: 1, siteId: 2, portAId: 100, kind: "strand", strandId: 2, cableId: null, portBId: null, externalText: null, label: null },
+        { id: 2, siteId: 2, portAId: 101, kind: "cable", strandId: null, cableId: 12, portBId: null, externalText: null, label: null },
+        { id: 3, siteId: 2, portAId: 300, kind: "cable", strandId: null, cableId: 12, portBId: null, externalText: null, label: null },
+        { id: 4, siteId: 2, portAId: 102, kind: "cable", strandId: null, cableId: 13, portBId: null, externalText: null, label: null },
+        { id: 5, siteId: 2, portAId: 200, kind: "cable", strandId: null, cableId: 13, portBId: null, externalText: null, label: null },
+        { id: 6, siteId: 2, portAId: 201, kind: "cable", strandId: null, cableId: 12, portBId: null, externalText: null, label: null },
+        { id: 7, siteId: 2, portAId: 400, kind: "strand", strandId: null, cableId: null, portBId: null, externalText: null, label: null },
+        { id: 8, siteId: 2, portAId: 202, kind: "strand", strandId: 3, cableId: null, portBId: null, externalText: null, label: null },
+      ],
+    };
+
+    // Fix connection 6/7: give splitter-2 out1 its own external connection to avoid reusing patch-1
+    graph.connections[5] = {
+      id: 6,
+      siteId: 2,
+      portAId: 201,
+      kind: "port",
+      strandId: null,
+      cableId: null,
+      portBId: 400,
+      externalText: null,
+      label: null,
+    };
+    graph.connections.splice(6, 1);
+
+    const res = traceGraphFromStart(graph, { type: "strand", id: 2 });
+    expect(res.tree).toHaveLength(1);
+    const root = res.tree[0];
+    // Upstream reversed: Terminates at olt-pop -> FEED-1 (inter-site!) -> hub-box -> pt-in -> splitter-1 : in
+    expect(root.hop.title).toBe("Terminates at olt-pop");
+
+    const collectInterSite = (n: typeof root): string[] => [
+      ...(n.hop.isInterSite ? [n.hop.title] : []),
+      ...n.children.flatMap(collectInterSite),
+    ];
+    expect(collectInterSite(root)).toEqual(["FEED-1 — blue", "DROP-1 — green"]);
+
+    const findTitle = (n: typeof root, title: string): typeof root | null => {
+      if (n.hop.title === title) return n;
+      for (const c of n.children) {
+        const hit = findTitle(c, title);
+        if (hit) return hit;
+      }
+      return null;
+    };
+
+    const spl1 = findTitle(root, "splitter-1 : in");
+    expect(spl1).not.toBeNull();
+    expect(spl1!.children).toHaveLength(2);
+    expect(spl1!.children[0].hop.subtitle).toBe("in → out1");
+    expect(spl1!.children[1].hop.subtitle).toBe("in → out2");
+
+    const spl2 = findTitle(spl1!, "splitter-2 : in");
+    expect(spl2).not.toBeNull();
+    expect(spl2!.children).toHaveLength(2);
+    expect(spl2!.children[0].hop.subtitle).toBe("in → out1");
+    expect(spl2!.children[1].hop.subtitle).toBe("in → out2");
   });
 });
