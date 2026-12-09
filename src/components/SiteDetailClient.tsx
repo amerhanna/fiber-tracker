@@ -1,0 +1,2393 @@
+"use client";
+
+import { useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import {
+  AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
+  Cable,
+  Cpu,
+  GitFork,
+  Pencil,
+  Plus,
+  Route,
+  Trash2,
+  Unplug,
+} from "lucide-react";
+import { cableCategories, equipmentTypes, portTypes } from "@/db/schema";
+import { formatCableCategory, formatEquipmentType, formatPortType } from "@/lib/colors";
+import { FiberBadge } from "./FiberBadge";
+import { ModalDialog } from "./ModalDialog";
+import {
+  createDefaultPortGroups,
+  expandPortGroups,
+  PortBuilder,
+  portDefsToGroups,
+  PortGroupRow,
+} from "./PortBuilder";
+import { SiteDetailData, SiteDiagram } from "./SiteDiagram";
+import { TraceModal } from "./TraceModal";
+
+export function SiteDetailClient({
+  initialDetail,
+}: {
+  initialDetail: SiteDetailData;
+}) {
+  const router = useRouter();
+  const [detail, setDetail] = useState<SiteDetailData>(initialDetail);
+  const [activeTab, setActiveTab] = useState<"patching" | "diagram">("patching");
+  const [traceTarget, setTraceTarget] = useState<
+    | { type: "port"; id: number; label: string }
+    | { type: "strand"; id: number; label: string }
+    | { type: "cable"; id: number; label: string }
+    | null
+  >(null);
+  const [hoveredStrandIds, setHoveredStrandIds] = useState<Set<number>>(
+    () => new Set()
+  );
+
+  // Build map from each strandId -> set of strandId + all spliced peer strandIds at this site
+  const splicePeersByStrand = new Map<number, Set<number>>();
+  for (const box of detail.spliceBoxes) {
+    for (const sp of box.splices) {
+      if (!sp.strandA || !sp.strandB) continue;
+      const a = sp.strandA.id;
+      const b = sp.strandB.id;
+      if (!splicePeersByStrand.has(a)) splicePeersByStrand.set(a, new Set([a]));
+      if (!splicePeersByStrand.has(b)) splicePeersByStrand.set(b, new Set([b]));
+      splicePeersByStrand.get(a)!.add(b);
+      splicePeersByStrand.get(b)!.add(a);
+    }
+  }
+
+  function hoverStrand(strandId: number) {
+    const group = splicePeersByStrand.get(strandId);
+    setHoveredStrandIds(group ? new Set(group) : new Set([strandId]));
+  }
+
+  function clearHover() {
+    setHoveredStrandIds(new Set());
+  }
+
+  // Selected ports per equipment for bulk external labeling
+  const [selectedPorts, setSelectedPorts] = useState<number[]>([]);
+  const [bulkExternalOpen, setBulkExternalOpen] = useState(false);
+  const [bulkExternalText, setBulkExternalText] = useState("to consumer devices");
+
+  // Modal states
+  const [cableModalOpen, setCableModalOpen] = useState(false);
+  const [editingCableId, setEditingCableId] = useState<number | null>(null);
+  const [cableName, setCableName] = useState("");
+  const [cableCategory, setCableCategory] =
+    useState<(typeof cableCategories)[number]>("fiber");
+  const [cableRemoteSiteId, setCableRemoteSiteId] = useState<string>("");
+  const [cableNotes, setCableNotes] = useState("");
+  const [cablePreset, setCablePreset] = useState<
+    "custom" | "pigtail" | "4-fiber" | "6-fiber" | "12-fiber"
+  >("custom");
+  const [customStrandsText, setCustomStrandsText] = useState(
+    "red, yellow, blue, green, white"
+  );
+
+  const [boxModalOpen, setBoxModalOpen] = useState(false);
+  const [editingBoxId, setEditingBoxId] = useState<number | null>(null);
+  const [boxName, setBoxName] = useState("");
+  const [boxNotes, setBoxNotes] = useState("");
+
+  const [spliceModalBox, setSpliceModalBox] = useState<{
+    id: number;
+    name: string;
+  } | null>(null);
+  const [strandAId, setStrandAId] = useState<string>("");
+  const [strandBId, setStrandBId] = useState<string>("");
+  const [spliceTray, setSpliceTray] = useState("1");
+
+  const [eqModalOpen, setEqModalOpen] = useState(false);
+  const [editingEqId, setEditingEqId] = useState<number | null>(null);
+  const [selectedTemplateId, setSelectedTemplateId] = useState<string>("");
+  const [eqName, setEqName] = useState("");
+  const [eqType, setEqType] =
+    useState<(typeof equipmentTypes)[number]>("switch");
+  const [eqModel, setEqModel] = useState("");
+  const [eqNotes, setEqNotes] = useState("");
+  const [eqPortGroups, setEqPortGroups] = useState<PortGroupRow[]>(() =>
+    createDefaultPortGroups()
+  );
+
+  const [editingPort, setEditingPort] = useState<{
+    id: number;
+    name: string;
+    portType: (typeof portTypes)[number];
+    equipmentName: string;
+  } | null>(null);
+
+  const [addPortEq, setAddPortEq] = useState<{ id: number; name: string } | null>(
+    null
+  );
+  const [addPortGroups, setAddPortGroups] = useState<PortGroupRow[]>(() => [
+    {
+      id: "add-1",
+      mode: "names",
+      prefix: "port",
+      start: "1",
+      end: "2",
+      names: "",
+      portType: "ethernet",
+    },
+  ]);
+
+  const [connectPort, setConnectPort] = useState<{
+    id: number;
+    equipmentName: string;
+    portName: string;
+  } | null>(null);
+  const [connKind, setConnKind] = useState<
+    "strand" | "cable" | "port" | "external"
+  >("strand");
+  const [connStrandId, setConnStrandId] = useState("");
+  const [connCableId, setConnCableId] = useState("");
+  const [connPortBId, setConnPortBId] = useState("");
+  const [connExternalText, setConnExternalText] = useState("to consumer devices");
+  const [connLabel, setConnLabel] = useState("");
+
+  const [addStrandCable, setAddStrandCable] = useState<{
+    id: number;
+    name: string;
+  } | null>(null);
+  const [newStrandLabel, setNewStrandLabel] = useState("");
+
+  const [modalError, setModalError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  function applyEqTemplate(tplIdStr: string) {
+    setSelectedTemplateId(tplIdStr);
+    const tpl = detail.equipmentTemplates.find((t) => String(t.id) === tplIdStr);
+    if (!tpl) return;
+    setEqType(tpl.type as (typeof equipmentTypes)[number]);
+    setEqModel(tpl.model ?? "");
+    setEqPortGroups(portDefsToGroups(tpl.defaultPorts));
+  }
+
+  async function refresh() {
+    const res = await fetch(`/api/sites/${detail.site.id}`);
+    if (res.ok) {
+      setDetail(await res.json());
+      router.refresh();
+    }
+  }
+
+  // Strands available at this site for splicing or port termination
+  const availableStrandsHere = detail.cables
+    .filter((c) => c.category === "fiber" || c.category === "pigtail")
+    .flatMap((c) =>
+      c.strands
+        .filter((s) => s.availableHere)
+        .map((s) => ({
+          id: s.id,
+          cableName: c.name,
+          label: s.splicedToLabel
+            ? `${c.name} (${s.splicedToLabel})`
+            : `${c.name} - ${s.label}`,
+          colorHex: s.splicedToColorHex ?? s.colorHex,
+          category: c.category,
+          remote: c.remoteSite?.name ?? "intra-site",
+        }))
+    );
+
+  // Non-fiber cables (e.g., ethernet) available for direct port connection
+  const availableCablesHere = detail.cables
+    .filter(
+      (c) =>
+        c.category !== "fiber" &&
+        c.category !== "pigtail" &&
+        c.availableAsCableHere
+    )
+    .map((c) => ({
+      id: c.id,
+      name: c.name,
+      category: c.category,
+      remote: c.remoteSite?.name ?? "intra-site",
+    }));
+
+  const freePortsHere = detail.equipment.flatMap((eq) =>
+    eq.ports
+      .filter((p) => !p.connection)
+      .map((p) => ({
+        id: p.id,
+        label: `${eq.name} : ${p.name} (${p.portType})`,
+      }))
+  );
+
+  async function handleCreateCable(e: React.FormEvent) {
+    e.preventDefault();
+    setSaving(true);
+    setModalError(null);
+    try {
+      if (editingCableId) {
+        const res = await fetch(`/api/cables/${editingCableId}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name: cableName,
+            category: cableCategory,
+            siteBId:
+              cableCategory === "pigtail"
+                ? detail.site.id
+                : cableRemoteSiteId
+                ? Number(cableRemoteSiteId)
+                : null,
+            notes: cableNotes || null,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          setModalError(data.error || "Failed to update cable");
+          return;
+        }
+        setCableModalOpen(false);
+        setEditingCableId(null);
+        await refresh();
+        return;
+      }
+
+      const strands =
+        cableCategory === "fiber" && cablePreset === "custom"
+          ? customStrandsText
+              .split(",")
+              .map((s) => s.trim())
+              .filter(Boolean)
+              .map((label) => ({ label }))
+          : undefined;
+      const res = await fetch("/api/cables", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: cableName,
+          category: cableCategory,
+          siteAId: detail.site.id,
+          siteBId:
+            cableCategory === "pigtail"
+              ? detail.site.id
+              : cableRemoteSiteId
+              ? Number(cableRemoteSiteId)
+              : null,
+          preset:
+            cableCategory === "pigtail"
+              ? "pigtail"
+              : cableCategory === "fiber"
+              ? cablePreset
+              : undefined,
+          strands,
+          notes: cableNotes || null,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setModalError(data.error || "Failed to create cable");
+        return;
+      }
+      setCableModalOpen(false);
+      await refresh();
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleDeleteCable(cableId: number, name: string) {
+    if (!confirm(`Delete cable "${name}" and all its strands and connections?`)) {
+      return;
+    }
+    const res = await fetch(`/api/cables/${cableId}`, { method: "DELETE" });
+    if (res.ok) await refresh();
+  }
+
+  async function handleAddStrand(e: React.FormEvent) {
+    e.preventDefault();
+    if (!addStrandCable) return;
+    setSaving(true);
+    setModalError(null);
+    try {
+      const res = await fetch(`/api/cables/${addStrandCable.id}/strands`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ label: newStrandLabel }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setModalError(data.error || "Failed to add strand");
+        return;
+      }
+      setAddStrandCable(null);
+      setNewStrandLabel("");
+      await refresh();
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleCreateBox(e: React.FormEvent) {
+    e.preventDefault();
+    setSaving(true);
+    setModalError(null);
+    try {
+      const url = editingBoxId
+        ? `/api/splice-boxes/${editingBoxId}`
+        : "/api/splice-boxes";
+      const method = editingBoxId ? "PATCH" : "POST";
+      const payload = editingBoxId
+        ? { name: boxName, notes: boxNotes }
+        : { siteId: detail.site.id, name: boxName, notes: boxNotes };
+      const res = await fetch(url, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setModalError(data.error || "Failed to save splice box");
+        return;
+      }
+      setBoxModalOpen(false);
+      setEditingBoxId(null);
+      setBoxName("");
+      setBoxNotes("");
+      await refresh();
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleDeleteBox(boxId: number, name: string) {
+    if (!confirm(`Delete splice box "${name}" and all its splices?`)) return;
+    const res = await fetch(`/api/splice-boxes/${boxId}`, { method: "DELETE" });
+    if (res.ok) await refresh();
+  }
+
+  async function handleCreateSplice(e: React.FormEvent) {
+    e.preventDefault();
+    if (!spliceModalBox) return;
+    setSaving(true);
+    setModalError(null);
+    try {
+      const res = await fetch("/api/splices", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          spliceBoxId: spliceModalBox.id,
+          strandAId: Number(strandAId),
+          strandBId: Number(strandBId),
+          tray: spliceTray || null,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setModalError(data.error || "Failed to create splice");
+        return;
+      }
+      setSpliceModalBox(null);
+      await refresh();
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleDeleteSplice(spliceId: number) {
+    const res = await fetch(`/api/splices/${spliceId}`, { method: "DELETE" });
+    if (res.ok) await refresh();
+  }
+
+  async function handleCreateEquipment(e: React.FormEvent) {
+    e.preventDefault();
+    setSaving(true);
+    setModalError(null);
+    try {
+      if (editingEqId) {
+        const res = await fetch(`/api/equipment/${editingEqId}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name: eqName,
+            type: eqType,
+            model: eqModel || null,
+            notes: eqNotes || null,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          setModalError(data.error || "Failed to update equipment");
+          return;
+        }
+        setEqModalOpen(false);
+        setEditingEqId(null);
+        await refresh();
+        return;
+      }
+
+      const payload = {
+        siteId: detail.site.id,
+        name: eqName,
+        type: eqType,
+        model: eqModel || null,
+        notes: eqNotes || null,
+        ports: expandPortGroups(eqPortGroups),
+      };
+
+      const res = await fetch("/api/equipment", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setModalError(data.error || "Failed to create equipment");
+        return;
+      }
+      setEqModalOpen(false);
+      setEqName("");
+      setEqModel("");
+      setEqNotes("");
+      setEqPortGroups(createDefaultPortGroups());
+      await refresh();
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleUpdatePort(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingPort) return;
+    setSaving(true);
+    setModalError(null);
+    try {
+      const res = await fetch(`/api/ports/${editingPort.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: editingPort.name,
+          portType: editingPort.portType,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setModalError(data.error || "Failed to update port");
+        return;
+      }
+      setEditingPort(null);
+      await refresh();
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleDeletePort(portId: number, label: string) {
+    if (!confirm(`Delete port "${label}"?`)) return;
+    const res = await fetch(`/api/ports/${portId}`, { method: "DELETE" });
+    if (res.ok) await refresh();
+  }
+
+  async function handleDeleteEquipment(id: number, name: string) {
+    if (!confirm(`Delete equipment "${name}" and all its ports?`)) return;
+    const res = await fetch(`/api/equipment/${id}`, { method: "DELETE" });
+    if (res.ok) await refresh();
+  }
+
+  async function handleAddPort(e: React.FormEvent) {
+    e.preventDefault();
+    if (!addPortEq) return;
+    const ports = expandPortGroups(addPortGroups);
+    if (ports.length === 0) {
+      setModalError("Add at least one port.");
+      return;
+    }
+    setSaving(true);
+    setModalError(null);
+    try {
+      const res = await fetch(`/api/equipment/${addPortEq.id}/ports`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ports }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setModalError(data.error || "Failed to add port");
+        return;
+      }
+      setAddPortEq(null);
+      await refresh();
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleCreateConnection(e: React.FormEvent) {
+    e.preventDefault();
+    if (!connectPort) return;
+    setSaving(true);
+    setModalError(null);
+    try {
+      const res = await fetch("/api/connections", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          siteId: detail.site.id,
+          portAId: connectPort.id,
+          kind: connKind,
+          strandId: connKind === "strand" ? Number(connStrandId) : null,
+          cableId: connKind === "cable" ? Number(connCableId) : null,
+          portBId: connKind === "port" ? Number(connPortBId) : null,
+          externalText: connKind === "external" ? connExternalText : null,
+          label: connLabel || null,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setModalError(data.error || "Failed to create connection");
+        return;
+      }
+      setConnectPort(null);
+      await refresh();
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleDisconnect(connId: number) {
+    const res = await fetch(`/api/connections/${connId}`, { method: "DELETE" });
+    if (res.ok) await refresh();
+  }
+
+  async function handleBulkExternal(e: React.FormEvent) {
+    e.preventDefault();
+    if (selectedPorts.length === 0) return;
+    setSaving(true);
+    setModalError(null);
+    try {
+      const res = await fetch("/api/connections", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          siteId: detail.site.id,
+          portIds: selectedPorts,
+          kind: "external",
+          externalText: bulkExternalText,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setModalError(data.error || "Failed to mark ports");
+        return;
+      }
+      setSelectedPorts([]);
+      setBulkExternalOpen(false);
+      await refresh();
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function togglePortSelection(portId: number) {
+    setSelectedPorts((prev) =>
+      prev.includes(portId)
+        ? prev.filter((id) => id !== portId)
+        : [...prev, portId]
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <Link
+            href="/"
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-slate-900 mb-2"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            All Sites
+          </Link>
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+            Site: {detail.site.name}
+          </h1>
+          {detail.site.address || detail.site.notes ? (
+            <p className="mt-1 text-sm text-slate-500">
+              {[detail.site.address, detail.site.notes].filter(Boolean).join(" · ")}
+            </p>
+          ) : null}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setModalError(null);
+              setEditingCableId(null);
+              setCableCategory("fiber");
+              setCablePreset("custom");
+              setCableName("");
+              setCableNotes("");
+              setCableRemoteSiteId(
+                String(
+                  detail.allSites.find((s) => s.id !== detail.site.id)?.id ?? ""
+                )
+              );
+              setCableModalOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            <Plus className="h-3.5 w-3.5" /> Cable
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setModalError(null);
+              setEditingCableId(null);
+              setCableCategory("pigtail");
+              setCablePreset("pigtail");
+              setCableName("pigtail-");
+              setCableNotes("");
+              setCableModalOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            <Plus className="h-3.5 w-3.5" /> Pigtail
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setModalError(null);
+              setEditingBoxId(null);
+              setBoxName("");
+              setBoxNotes("");
+              setBoxModalOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            <Plus className="h-3.5 w-3.5" /> Splice Box
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setModalError(null);
+              setEditingEqId(null);
+              setSelectedTemplateId("");
+              setEqName("");
+              setEqType("switch");
+              setEqModel("");
+              setEqNotes("");
+              setEqPortGroups(createDefaultPortGroups());
+              setEqModalOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700"
+          >
+            <Plus className="h-3.5 w-3.5" /> Equipment
+          </button>
+        </div>
+      </div>
+
+      {/* Tabs */}
+      <div
+        role="tablist"
+        aria-label="Site views"
+        className="flex gap-1 border-b border-slate-200"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "patching"}
+          onClick={() => setActiveTab("patching")}
+          className={`px-4 py-2 text-sm font-medium border-b-2 -mb-px transition-colors ${
+            activeTab === "patching"
+              ? "border-blue-600 text-blue-700"
+              : "border-transparent text-slate-500 hover:text-slate-800"
+          }`}
+        >
+          Cables, Splices &amp; Equipment
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "diagram"}
+          onClick={() => setActiveTab("diagram")}
+          className={`px-4 py-2 text-sm font-medium border-b-2 -mb-px transition-colors ${
+            activeTab === "diagram"
+              ? "border-blue-600 text-blue-700"
+              : "border-transparent text-slate-500 hover:text-slate-800"
+          }`}
+        >
+          Visual Site Diagram
+        </button>
+      </div>
+
+      {activeTab === "diagram" ? (
+        <div role="tabpanel">
+          <SiteDiagram
+            detail={detail}
+            hoveredStrandIds={hoveredStrandIds}
+            onHoverStrand={hoverStrand}
+            onClearHover={clearHover}
+            onTracePort={(id, label) =>
+              setTraceTarget({ type: "port", id, label })
+            }
+            onTraceStrand={(id, label) =>
+              setTraceTarget({ type: "strand", id, label })
+            }
+            onTraceCable={(id, label) =>
+              setTraceTarget({ type: "cable", id, label })
+            }
+          />
+        </div>
+      ) : (
+        <div role="tabpanel" className="space-y-6">
+          {/* 1. Cables & Strands */}
+          <section className="space-y-3">
+            <h2 className="flex items-center gap-2 text-base font-semibold text-slate-900">
+              <Cable className="h-4 w-4 text-blue-600" />
+              Fiber Cables &amp; Pigtails ({detail.cables.length})
+            </h2>
+
+            {detail.cables.length === 0 ? (
+              <p className="rounded-xl border border-dashed border-slate-300 bg-white p-6 text-sm text-slate-500">
+                No cables connected to {detail.site.name} yet.
+              </p>
+            ) : (
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                {detail.cables.map((cable) => (
+                  <div
+                    key={cable.id}
+                    className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-sm font-bold text-slate-900">
+                          Cable {cable.name}
+                        </span>
+                        <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
+                          {formatCableCategory(cable.category)}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        {cable.remoteSite ? (
+                          <Link
+                            href={`/sites/${cable.remoteSite.id}`}
+                            className="inline-flex items-center gap-1 rounded-md bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-100"
+                          >
+                            <span>To {cable.remoteSite.name}</span>
+                            <ArrowRight className="h-3 w-3" />
+                          </Link>
+                        ) : (
+                          <span className="rounded-md bg-slate-100 px-2 py-1 text-xs font-medium text-slate-600">
+                            Intra-site ({detail.site.name})
+                          </span>
+                        )}
+                        {cable.category === "fiber" ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setModalError(null);
+                              setNewStrandLabel("");
+                              setAddStrandCable({ id: cable.id, name: cable.name });
+                            }}
+                            className="rounded border border-slate-200 px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-50"
+                          >
+                            + Strand
+                          </button>
+                        ) : null}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setModalError(null);
+                            setEditingCableId(cable.id);
+                            setCableName(cable.name);
+                            setCableCategory(
+                              cable.category as (typeof cableCategories)[number]
+                            );
+                            setCableRemoteSiteId(
+                              cable.remoteSite ? String(cable.remoteSite.id) : ""
+                            );
+                            setCableNotes(cable.notes ?? "");
+                            setCableModalOpen(true);
+                          }}
+                          aria-label={`Edit cable ${cable.name}`}
+                          className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteCable(cable.id, cable.name)}
+                          aria-label={`Delete cable ${cable.name}`}
+                          className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {cable.category === "fiber" || cable.category === "pigtail" ? (
+                      <div className="mt-3 space-y-1.5">
+                        {cable.strands.map((st) => {
+                          const highlighted = hoveredStrandIds.has(st.id);
+                          return (
+                            <div
+                              key={st.id}
+                              onMouseEnter={() => hoverStrand(st.id)}
+                              onMouseLeave={clearHover}
+                              className={`flex flex-wrap items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs transition ${
+                                highlighted
+                                  ? "bg-blue-50 ring-2 ring-blue-500 shadow-xs"
+                                  : "bg-slate-50"
+                              }`}
+                            >
+                              <FiberBadge
+                                cableName={cable.name}
+                                strandLabel={st.label}
+                                colorHex={st.colorHex}
+                                splicedToLabel={st.splicedToLabel}
+                                splicedToColorHex={st.splicedToColorHex}
+                                compact
+                              />
+                              <div className="flex items-center gap-2">
+                                {st.terminationsHere.length > 0 ? (
+                                  <span className="font-mono text-[11px] text-emerald-700">
+                                    {st.terminationsHere
+                                      .map((t) => t.label)
+                                      .join(" · ")}
+                                  </span>
+                                ) : (
+                                  <span className="text-[11px] text-slate-400">
+                                    spare / unterminated here
+                                  </span>
+                                )}
+                                <button
+                                  type="button"
+                                  onFocus={() => hoverStrand(st.id)}
+                                  onBlur={clearHover}
+                                  onClick={() =>
+                                    setTraceTarget({
+                                      type: "strand",
+                                      id: st.id,
+                                      label: st.splicedToLabel
+                                        ? `${cable.name} (${st.splicedToLabel})`
+                                        : `${cable.name}-${st.label}`,
+                                    })
+                                  }
+                                  aria-label={`Trace ${cable.name}-${st.label}`}
+                                  className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] font-medium text-slate-600 hover:border-blue-300 hover:text-blue-700"
+                                >
+                                  <Route className="h-3 w-3" /> Trace
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2 text-xs">
+                        <span className="font-medium text-slate-700">
+                          {cable.category === "ethernet"
+                            ? "Ethernet copper link (no fiber strands)"
+                            : cable.category === "fiber_patch"
+                            ? "Fiber patch cord (pre-terminated)"
+                            : "Single non-fiber link"}
+                        </span>
+                        <div className="flex items-center gap-2">
+                          {cable.cableTerminationsHere.length > 0 ? (
+                            <span className="font-mono text-[11px] text-emerald-700">
+                              {cable.cableTerminationsHere
+                                .map((t) => t.label)
+                                .join(" · ")}
+                            </span>
+                          ) : (
+                            <span className="text-[11px] text-slate-400">
+                              unterminated here
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setTraceTarget({
+                                type: "cable",
+                                id: cable.id,
+                                label: `Cable ${cable.name}`,
+                              })
+                            }
+                            aria-label={`Trace cable ${cable.name}`}
+                            className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] font-medium text-slate-600 hover:border-blue-300 hover:text-blue-700"
+                          >
+                            <Route className="h-3 w-3" /> Trace
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {/* 2. Splice Boxes */}
+          <section className="space-y-3">
+            <h2 className="flex items-center gap-2 text-base font-semibold text-slate-900">
+              <GitFork className="h-4 w-4 text-amber-600" />
+              Splice Boxes ({detail.spliceBoxes.length})
+            </h2>
+
+            {detail.spliceBoxes.length === 0 ? (
+              <p className="rounded-xl border border-dashed border-slate-300 bg-white p-6 text-sm text-slate-500">
+                No splice boxes in {detail.site.name}.
+              </p>
+            ) : (
+              <div className="space-y-4">
+                {detail.spliceBoxes.map((box) => (
+                  <div
+                    key={box.id}
+                    className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
+                      <div>
+                        <h3 className="font-mono text-sm font-bold text-slate-900">
+                          {box.name}
+                        </h3>
+                        {box.notes ? (
+                          <p className="text-xs text-slate-500">{box.notes}</p>
+                        ) : null}
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setModalError(null);
+                            setEditingBoxId(box.id);
+                            setBoxName(box.name);
+                            setBoxNotes(box.notes ?? "");
+                            setBoxModalOpen(true);
+                          }}
+                          aria-label={`Edit splice box ${box.name}`}
+                          className="rounded p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteBox(box.id, box.name)}
+                          aria-label={`Delete splice box ${box.name}`}
+                          className="rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setModalError(null);
+                            setStrandAId(
+                              String(availableStrandsHere[0]?.id ?? "")
+                            );
+                            setStrandBId(
+                              String(availableStrandsHere[1]?.id ?? "")
+                            );
+                            setSpliceModalBox({ id: box.id, name: box.name });
+                          }}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700"
+                        >
+                          <Plus className="h-3.5 w-3.5" /> Add Splice
+                        </button>
+                      </div>
+                    </div>
+
+                    {box.splices.length === 0 ? (
+                      <p className="py-4 text-xs text-slate-500">
+                        No splices recorded in {box.name}.
+                      </p>
+                    ) : (
+                      <div className="mt-3 overflow-x-auto">
+                        <table className="w-full text-left text-xs">
+                          <caption className="sr-only">
+                            Splices inside {box.name}
+                          </caption>
+                          <thead>
+                            <tr className="border-b border-slate-200 text-slate-500">
+                              <th scope="col" className="py-2 pr-3 font-medium">
+                                Fiber A
+                              </th>
+                              <th scope="col" className="py-2 px-3 font-medium">
+                                Splice
+                              </th>
+                              <th scope="col" className="py-2 px-3 font-medium">
+                                Fiber B
+                              </th>
+                              <th scope="col" className="py-2 px-3 font-medium">
+                                Tray / Note
+                              </th>
+                              <th
+                                scope="col"
+                                className="py-2 pl-3 text-right font-medium"
+                              >
+                                Actions
+                              </th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {box.splices.map((sp) => {
+                              const rowHighlighted =
+                                (sp.strandA &&
+                                  hoveredStrandIds.has(sp.strandA.id)) ||
+                                (sp.strandB &&
+                                  hoveredStrandIds.has(sp.strandB.id));
+                              return (
+                                <tr
+                                  key={sp.id}
+                                  onMouseEnter={() => {
+                                    if (sp.strandA) hoverStrand(sp.strandA.id);
+                                    else if (sp.strandB)
+                                      hoverStrand(sp.strandB.id);
+                                  }}
+                                  onMouseLeave={clearHover}
+                                  className={
+                                    rowHighlighted
+                                      ? "bg-blue-50 transition"
+                                      : "transition"
+                                  }
+                                >
+                                  <td className="py-2 pr-3">
+                                    {sp.strandA ? (
+                                      <span
+                                        className={`inline-block rounded transition ${
+                                          hoveredStrandIds.has(sp.strandA.id)
+                                            ? "ring-2 ring-blue-500"
+                                            : ""
+                                        }`}
+                                      >
+                                        <FiberBadge
+                                          cableName={sp.strandA.cableName}
+                                          strandLabel={sp.strandA.label}
+                                          colorHex={sp.strandA.colorHex}
+                                          splicedToLabel={
+                                            sp.strandA.splicedToLabel
+                                          }
+                                          splicedToColorHex={
+                                            sp.strandA.splicedToColorHex
+                                          }
+                                        />
+                                      </span>
+                                    ) : (
+                                      "?"
+                                    )}
+                                  </td>
+                                  <td className="py-2 px-3 text-slate-500">
+                                    {sp.colorMismatch ? (
+                                      <span className="inline-flex items-center gap-1 rounded bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800 border border-amber-200">
+                                        <AlertTriangle className="h-3 w-3" />
+                                        Cross-color
+                                      </span>
+                                    ) : (
+                                      <span className="text-slate-400 font-mono">
+                                        ↔ spliced
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td className="py-2 px-3">
+                                    {sp.strandB ? (
+                                      <span
+                                        className={`inline-block rounded transition ${
+                                          hoveredStrandIds.has(sp.strandB.id)
+                                            ? "ring-2 ring-blue-500"
+                                            : ""
+                                        }`}
+                                      >
+                                        <FiberBadge
+                                          cableName={sp.strandB.cableName}
+                                          strandLabel={sp.strandB.label}
+                                          colorHex={sp.strandB.colorHex}
+                                          splicedToLabel={
+                                            sp.strandB.splicedToLabel
+                                          }
+                                          splicedToColorHex={
+                                            sp.strandB.splicedToColorHex
+                                          }
+                                        />
+                                      </span>
+                                    ) : (
+                                      "?"
+                                    )}
+                                  </td>
+                                  <td className="py-2 px-3 text-slate-500">
+                                    {sp.tray ? `Tray ${sp.tray}` : "—"}
+                                  </td>
+                                  <td className="py-2 pl-3 text-right">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteSplice(sp.id)}
+                                      aria-label="Remove splice"
+                                      className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" />
+                                    </button>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {/* 3. Equipment & Port Connections */}
+          <section className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="flex items-center gap-2 text-base font-semibold text-slate-900">
+                <Cpu className="h-4 w-4 text-emerald-600" />
+                Equipment &amp; Ports ({detail.equipment.length})
+              </h2>
+              {selectedPorts.length > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setModalError(null);
+                    setBulkExternalOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                >
+                  Mark {selectedPorts.length} Selected Port(s) as External / Consumer
+                </button>
+              ) : null}
+            </div>
+
+            {detail.equipment.length === 0 ? (
+              <p className="rounded-xl border border-dashed border-slate-300 bg-white p-6 text-sm text-slate-500">
+                No equipment installed at {detail.site.name}.
+              </p>
+            ) : (
+              <div className="space-y-4">
+                {detail.equipment.map((eq) => (
+                  <div
+                    key={eq.id}
+                    className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
+                      <div className="flex items-center gap-2">
+                        <h3 className="font-mono text-sm font-bold text-slate-900">
+                          {eq.name}
+                        </h3>
+                        <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-medium uppercase text-slate-600">
+                          {formatEquipmentType(eq.type)}
+                        </span>
+                        {eq.model ? (
+                          <span className="text-xs text-slate-500">
+                            ({eq.model})
+                          </span>
+                        ) : null}
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setModalError(null);
+                            setAddPortGroups([
+                              {
+                                id: `add-${Date.now()}`,
+                                mode: "names",
+                                prefix: "port",
+                                start: "6",
+                                end: "8",
+                                names: "",
+                                portType: "ethernet",
+                              },
+                            ]);
+                            setAddPortEq({ id: eq.id, name: eq.name });
+                          }}
+                          className="rounded border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                        >
+                          + Add Port
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setModalError(null);
+                            setEditingEqId(eq.id);
+                            setEqName(eq.name);
+                            setEqType(
+                              eq.type as (typeof equipmentTypes)[number]
+                            );
+                            setEqModel(eq.model ?? "");
+                            setEqNotes(eq.notes ?? "");
+                            setEqModalOpen(true);
+                          }}
+                          aria-label={`Edit equipment ${eq.name}`}
+                          className="rounded p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteEquipment(eq.id, eq.name)}
+                          aria-label={`Delete equipment ${eq.name}`}
+                          className="rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="mt-3 overflow-x-auto">
+                      <table className="w-full text-left text-xs">
+                        <caption className="sr-only">
+                          Ports for {eq.name}
+                        </caption>
+                        <thead>
+                          <tr className="border-b border-slate-200 text-slate-500">
+                            <th scope="col" className="py-2 pr-2 w-8">
+                              <span className="sr-only">Select</span>
+                            </th>
+                            <th scope="col" className="py-2 pr-3 font-medium">
+                              Port
+                            </th>
+                            <th scope="col" className="py-2 px-3 font-medium">
+                              Type
+                            </th>
+                            <th scope="col" className="py-2 px-3 font-medium">
+                              Connected To
+                            </th>
+                            <th
+                              scope="col"
+                              className="py-2 pl-3 text-right font-medium"
+                            >
+                              Actions
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {eq.ports.map((port) => {
+                            const connStrandId = port.connection?.strand?.id;
+                            const portHighlighted =
+                              connStrandId !== undefined &&
+                              hoveredStrandIds.has(connStrandId);
+                            return (
+                              <tr
+                                key={port.id}
+                                onMouseEnter={() => {
+                                  if (connStrandId !== undefined)
+                                    hoverStrand(connStrandId);
+                                }}
+                                onMouseLeave={clearHover}
+                                className={
+                                  portHighlighted
+                                    ? "bg-blue-50 transition"
+                                    : "transition"
+                                }
+                              >
+                                <td className="py-2 pr-2">
+                                  {!port.connection ? (
+                                    <input
+                                      type="checkbox"
+                                      aria-label={`Select ${eq.name} ${port.name}`}
+                                      checked={selectedPorts.includes(port.id)}
+                                      onChange={() =>
+                                        togglePortSelection(port.id)
+                                      }
+                                      className="rounded border-slate-300"
+                                    />
+                                  ) : null}
+                                </td>
+                                <th
+                                  scope="row"
+                                  className="py-2 pr-3 font-mono font-semibold text-slate-900"
+                                >
+                                  {port.name}
+                                </th>
+                                <td className="py-2 px-3 text-slate-500">
+                                  {formatPortType(port.portType)}
+                                </td>
+                                <td className="py-2 px-3">
+                                  {port.connection ? (
+                                    port.connection.kind === "strand" &&
+                                    port.connection.strand ? (
+                                      <span
+                                        className={`inline-block rounded transition ${
+                                          portHighlighted
+                                            ? "ring-2 ring-blue-500"
+                                            : ""
+                                        }`}
+                                      >
+                                        <FiberBadge
+                                          cableName={
+                                            port.connection.strand.cableName
+                                          }
+                                          strandLabel={
+                                            port.connection.strand.label
+                                          }
+                                          colorHex={
+                                            port.connection.strand.colorHex
+                                          }
+                                          splicedToLabel={
+                                            port.connection.strand
+                                              .splicedToLabel
+                                          }
+                                          splicedToColorHex={
+                                            port.connection.strand
+                                              .splicedToColorHex
+                                          }
+                                          compact
+                                        />
+                                      </span>
+                                    ) : port.connection.kind === "external" ? (
+                                    <span className="inline-flex items-center rounded-md bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-xs font-medium text-emerald-800">
+                                      {port.connection.externalText}
+                                    </span>
+                                  ) : (
+                                    <span className="inline-flex items-center rounded-md bg-blue-50 border border-blue-200 px-2 py-0.5 font-mono text-xs font-medium text-blue-800">
+                                      {port.connection.summary}
+                                    </span>
+                                  )
+                                ) : (
+                                  <span className="text-slate-400">
+                                    Unconnected
+                                  </span>
+                                )}
+                              </td>
+                              <td className="py-2 pl-3 text-right">
+                                <div className="inline-flex items-center gap-1.5">
+                                  {port.connection ? (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setTraceTarget({
+                                            type: "port",
+                                            id: port.id,
+                                            label: `${eq.name} : ${port.name}`,
+                                          })
+                                        }
+                                        className="inline-flex items-center gap-1 rounded border border-slate-200 px-2 py-1 text-[11px] font-medium text-slate-700 hover:border-blue-300 hover:text-blue-700"
+                                      >
+                                        <Route className="h-3 w-3" /> Trace
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          handleDisconnect(port.connection!.id)
+                                        }
+                                        aria-label={`Disconnect ${eq.name} ${port.name}`}
+                                        className="inline-flex items-center gap-1 rounded border border-slate-200 px-2 py-1 text-[11px] font-medium text-red-600 hover:bg-red-50"
+                                      >
+                                        <Unplug className="h-3 w-3" /> Unplug
+                                      </button>
+                                    </>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setModalError(null);
+                                        setConnKind(
+                                          port.portType === "fiber" ||
+                                            port.portType === "direct_fiber" ||
+                                            port.portType === "fiber_pair" ||
+                                            port.portType === "sfp"
+                                            ? "strand"
+                                            : availableCablesHere.length > 0
+                                            ? "cable"
+                                            : "port"
+                                        );
+                                        setConnStrandId(
+                                          String(
+                                            availableStrandsHere[0]?.id ?? ""
+                                          )
+                                        );
+                                        setConnCableId(
+                                          String(
+                                            availableCablesHere[0]?.id ?? ""
+                                          )
+                                        );
+                                        const firstOtherPort =
+                                          freePortsHere.find(
+                                            (fp) => fp.id !== port.id
+                                          );
+                                        setConnPortBId(
+                                          String(firstOtherPort?.id ?? "")
+                                        );
+                                        setConnLabel("");
+                                        setConnectPort({
+                                          id: port.id,
+                                          equipmentName: eq.name,
+                                          portName: port.name,
+                                        });
+                                      }}
+                                      className="inline-flex items-center gap-1 rounded bg-blue-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-blue-700"
+                                    >
+                                      Connect
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setModalError(null);
+                                      setEditingPort({
+                                        id: port.id,
+                                        name: port.name,
+                                        portType:
+                                          port.portType as (typeof portTypes)[number],
+                                        equipmentName: eq.name,
+                                      });
+                                    }}
+                                    aria-label={`Edit port ${eq.name} ${port.name}`}
+                                    className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                                  >
+                                    <Pencil className="h-3 w-3" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleDeletePort(
+                                        port.id,
+                                        `${eq.name} : ${port.name}`
+                                      )
+                                    }
+                                    aria-label={`Delete port ${eq.name} ${port.name}`}
+                                    className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                                  >
+                                    <Trash2 className="h-3 w-3" />
+                                  </button>
+                                </div>
+                              </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
+      {/* Trace Modal */}
+      <TraceModal target={traceTarget} onClose={() => setTraceTarget(null)} />
+
+      {/* Add / Edit Cable Modal */}
+      <ModalDialog
+        open={cableModalOpen}
+        onClose={() => setCableModalOpen(false)}
+        title={
+          editingCableId
+            ? `Edit Cable: ${cableName}`
+            : cableCategory === "pigtail"
+            ? `Add Pigtail at ${detail.site.name}`
+            : `Add Cable from ${detail.site.name}`
+        }
+      >
+        <form onSubmit={handleCreateCable} className="space-y-4">
+          {modalError ? (
+            <p className="rounded-lg bg-red-50 p-2.5 text-xs text-red-700">
+              {modalError}
+            </p>
+          ) : null}
+          <div>
+            <label
+              htmlFor="site-cable-name"
+              className="block text-xs font-medium text-slate-700 mb-1"
+            >
+              Cable Name
+            </label>
+            <input
+              id="site-cable-name"
+              required
+              autoFocus
+              value={cableName}
+              onChange={(e) => setCableName(e.target.value)}
+              placeholder={cableCategory === "pigtail" ? "pigtail-2" : "D"}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            />
+          </div>
+
+          {!editingEqId ? (
+            <div>
+              <label
+                htmlFor="eq-template"
+                className="block text-xs font-medium text-slate-700 mb-1"
+              >
+                Device Type / Template (optional)
+              </label>
+              <select
+                id="eq-template"
+                value={selectedTemplateId}
+                onChange={(e) => applyEqTemplate(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-sm"
+              >
+                <option value="">-- Custom ports --</option>
+                {detail.equipmentTemplates.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name} ({formatEquipmentType(t.type)}
+                    {t.model ? ` · ${t.model}` : ""} · {t.defaultPorts.length}{" "}
+                    ports)
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : null}
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label
+                htmlFor="site-cable-cat"
+                className="block text-xs font-medium text-slate-700 mb-1"
+              >
+                Category
+              </label>
+              <select
+                id="site-cable-cat"
+                value={cableCategory}
+                onChange={(e) =>
+                  setCableCategory(
+                    e.target.value as (typeof cableCategories)[number]
+                  )
+                }
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              >
+                {cableCategories.map((c) => (
+                  <option key={c} value={c}>
+                    {formatCableCategory(c)}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {cableCategory !== "pigtail" ? (
+              <div>
+                <label
+                  htmlFor="site-cable-remote"
+                  className="block text-xs font-medium text-slate-700 mb-1"
+                >
+                  Remote Site
+                </label>
+                <select
+                  id="site-cable-remote"
+                  value={cableRemoteSiteId}
+                  onChange={(e) => setCableRemoteSiteId(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                >
+                  <option value="">Intra-site only</option>
+                  {detail.allSites
+                    .filter((s) => s.id !== detail.site.id)
+                    .map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name}
+                      </option>
+                    ))}
+                </select>
+              </div>
+            ) : null}
+          </div>
+
+          <div>
+            <label
+              htmlFor="site-cable-notes"
+              className="block text-xs font-medium text-slate-700 mb-1"
+            >
+              Notes (optional)
+            </label>
+            <input
+              id="site-cable-notes"
+              value={cableNotes}
+              onChange={(e) => setCableNotes(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            />
+          </div>
+
+          {!editingCableId ? (
+            cableCategory === "fiber" ? (
+              <>
+                <div>
+                  <label
+                    htmlFor="site-cable-preset"
+                    className="block text-xs font-medium text-slate-700 mb-1"
+                  >
+                    Singular Fibers (Strands)
+                  </label>
+                  <select
+                    id="site-cable-preset"
+                    value={cablePreset}
+                    onChange={(e) =>
+                      setCablePreset(e.target.value as typeof cablePreset)
+                    }
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  >
+                    <option value="custom">Custom comma-separated list</option>
+                    <option value="4-fiber">4-fiber (TIA-598)</option>
+                    <option value="6-fiber">6-fiber (TIA-598)</option>
+                    <option value="12-fiber">12-fiber (TIA-598)</option>
+                  </select>
+                </div>
+                {cablePreset === "custom" ? (
+                  <div>
+                    <label
+                      htmlFor="site-cable-strands"
+                      className="block text-xs font-medium text-slate-700 mb-1"
+                    >
+                      Strand Colors / Labels
+                    </label>
+                    <input
+                      id="site-cable-strands"
+                      value={customStrandsText}
+                      onChange={(e) => setCustomStrandsText(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                    />
+                  </div>
+                ) : null}
+              </>
+            ) : cableCategory === "ethernet" || cableCategory === "fiber_patch" ? (
+              <p className="rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-xs text-slate-600">
+                {cableCategory === "ethernet"
+                  ? "Ethernet cables represent a single copper link between sites and do not have fiber strand colors."
+                  : "Fiber patch cables are pre-terminated patch cords connecting ports directly without splice strands."}
+              </p>
+            ) : null
+          ) : null}
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setCableModalOpen(false)}
+              className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
+            >
+              {saving ? "Saving..." : editingCableId ? "Save Changes" : "Create"}
+            </button>
+          </div>
+        </form>
+      </ModalDialog>
+
+      {/* Add Strand Modal */}
+      <ModalDialog
+        open={Boolean(addStrandCable)}
+        onClose={() => setAddStrandCable(null)}
+        title={
+          addStrandCable
+            ? `Add Strand to Cable ${addStrandCable.name}`
+            : "Add Strand"
+        }
+      >
+        <form onSubmit={handleAddStrand} className="space-y-4">
+          {modalError ? (
+            <p className="rounded-lg bg-red-50 p-2.5 text-xs text-red-700">
+              {modalError}
+            </p>
+          ) : null}
+          <div>
+            <label
+              htmlFor="new-strand-label"
+              className="block text-xs font-medium text-slate-700 mb-1"
+            >
+              Color / Strand Label
+            </label>
+            <input
+              id="new-strand-label"
+              required
+              autoFocus
+              value={newStrandLabel}
+              onChange={(e) => setNewStrandLabel(e.target.value)}
+              placeholder="e.g. orange, aqua, fiber-7"
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setAddStrandCable(null)}
+              className="rounded-lg border border-slate-300 px-4 py-2 text-sm"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white"
+            >
+              Add Strand
+            </button>
+          </div>
+        </form>
+      </ModalDialog>
+
+      {/* Add / Edit Splice Box Modal */}
+      <ModalDialog
+        open={boxModalOpen}
+        onClose={() => setBoxModalOpen(false)}
+        title={
+          editingBoxId
+            ? `Edit Splice Box: ${boxName}`
+            : `New Splice Box in ${detail.site.name}`
+        }
+      >
+        <form onSubmit={handleCreateBox} className="space-y-4">
+          {modalError ? (
+            <p className="rounded-lg bg-red-50 p-2.5 text-xs text-red-700">
+              {modalError}
+            </p>
+          ) : null}
+          <div>
+            <label
+              htmlFor="box-name"
+              className="block text-xs font-medium text-slate-700 mb-1"
+            >
+              Splice Box Name
+            </label>
+            <input
+              id="box-name"
+              required
+              autoFocus
+              value={boxName}
+              onChange={(e) => setBoxName(e.target.value)}
+              placeholder="splicebox2"
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            />
+          </div>
+          <div>
+            <label
+              htmlFor="box-notes"
+              className="block text-xs font-medium text-slate-700 mb-1"
+            >
+              Notes (optional)
+            </label>
+            <input
+              id="box-notes"
+              value={boxNotes}
+              onChange={(e) => setBoxNotes(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setBoxModalOpen(false)}
+              className="rounded-lg border border-slate-300 px-4 py-2 text-sm"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white"
+            >
+              {saving
+                ? "Saving..."
+                : editingBoxId
+                ? "Save Changes"
+                : "Create Splice Box"}
+            </button>
+          </div>
+        </form>
+      </ModalDialog>
+
+      {/* Add Splice Modal */}
+      <ModalDialog
+        open={Boolean(spliceModalBox)}
+        onClose={() => setSpliceModalBox(null)}
+        title={
+          spliceModalBox
+            ? `Splice Fibers in ${spliceModalBox.name}`
+            : "Add Splice"
+        }
+        subtitle="Colors do not have to match — any two available strands at this site can be spliced."
+      >
+        <form onSubmit={handleCreateSplice} className="space-y-4">
+          {modalError ? (
+            <p className="rounded-lg bg-red-50 p-2.5 text-xs text-red-700">
+              {modalError}
+            </p>
+          ) : null}
+          <div>
+            <label
+              htmlFor="splice-strand-a"
+              className="block text-xs font-medium text-slate-700 mb-1"
+            >
+              Fiber Strand A
+            </label>
+            <select
+              id="splice-strand-a"
+              required
+              value={strandAId}
+              onChange={(e) => setStrandAId(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            >
+              <option value="">Select strand...</option>
+              {availableStrandsHere.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.label} ({s.remote})
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label
+              htmlFor="splice-strand-b"
+              className="block text-xs font-medium text-slate-700 mb-1"
+            >
+              Fiber Strand B
+            </label>
+            <select
+              id="splice-strand-b"
+              required
+              value={strandBId}
+              onChange={(e) => setStrandBId(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            >
+              <option value="">Select strand...</option>
+              {availableStrandsHere.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.label} ({s.remote})
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label
+              htmlFor="splice-tray"
+              className="block text-xs font-medium text-slate-700 mb-1"
+            >
+              Tray # (optional)
+            </label>
+            <input
+              id="splice-tray"
+              value={spliceTray}
+              onChange={(e) => setSpliceTray(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setSpliceModalBox(null)}
+              className="rounded-lg border border-slate-300 px-4 py-2 text-sm"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="rounded-lg bg-amber-600 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-700"
+            >
+              Create Splice
+            </button>
+          </div>
+        </form>
+      </ModalDialog>
+
+      {/* Add / Edit Equipment Modal */}
+      <ModalDialog
+        open={eqModalOpen}
+        onClose={() => setEqModalOpen(false)}
+        title={
+          editingEqId
+            ? `Edit Equipment: ${eqName}`
+            : `Add Equipment to ${detail.site.name}`
+        }
+      >
+        <form onSubmit={handleCreateEquipment} className="space-y-4">
+          {modalError ? (
+            <p className="rounded-lg bg-red-50 p-2.5 text-xs text-red-700">
+              {modalError}
+            </p>
+          ) : null}
+          {!editingEqId ? (
+            <div>
+              <label
+                htmlFor="eq-template"
+                className="block text-xs font-medium text-slate-700 mb-1"
+              >
+                Device Type / Template (optional)
+              </label>
+              <select
+                id="eq-template"
+                value={selectedTemplateId}
+                onChange={(e) => applyEqTemplate(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-sm"
+              >
+                <option value="">-- Custom ports --</option>
+                {detail.equipmentTemplates.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name} ({formatEquipmentType(t.type)}
+                    {t.model ? ` · ${t.model}` : ""} · {t.defaultPorts.length}{" "}
+                    ports)
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : null}
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label
+                htmlFor="eq-name"
+                className="block text-xs font-medium text-slate-700 mb-1"
+              >
+                Equipment Name
+              </label>
+              <input
+                id="eq-name"
+                required
+                autoFocus
+                value={eqName}
+                onChange={(e) => setEqName(e.target.value)}
+                placeholder="switch2"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="eq-type"
+                className="block text-xs font-medium text-slate-700 mb-1"
+              >
+                Type
+              </label>
+              <select
+                id="eq-type"
+                value={eqType}
+                onChange={(e) =>
+                  setEqType(e.target.value as (typeof equipmentTypes)[number])
+                }
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              >
+                {equipmentTypes.map((t) => (
+                  <option key={t} value={t}>
+                    {formatEquipmentType(t)}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {!editingEqId ? (
+            <div>
+              <label
+                htmlFor="eq-template"
+                className="block text-xs font-medium text-slate-700 mb-1"
+              >
+                Device Type / Template (optional)
+              </label>
+              <select
+                id="eq-template"
+                value={selectedTemplateId}
+                onChange={(e) => applyEqTemplate(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-sm"
+              >
+                <option value="">-- Custom ports --</option>
+                {detail.equipmentTemplates.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name} ({formatEquipmentType(t.type)}
+                    {t.model ? ` · ${t.model}` : ""} · {t.defaultPorts.length}{" "}
+                    ports)
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : null}
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label
+                htmlFor="eq-model"
+                className="block text-xs font-medium text-slate-700 mb-1"
+              >
+                Model (optional)
+              </label>
+              <input
+                id="eq-model"
+                value={eqModel}
+                onChange={(e) => setEqModel(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="eq-notes"
+                className="block text-xs font-medium text-slate-700 mb-1"
+              >
+                Notes (optional)
+              </label>
+              <input
+                id="eq-notes"
+                value={eqNotes}
+                onChange={(e) => setEqNotes(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+          </div>
+
+          {!editingEqId ? (
+            <PortBuilder groups={eqPortGroups} onChange={setEqPortGroups} />
+          ) : null}
+
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setEqModalOpen(false)}
+              className="rounded-lg border border-slate-300 px-4 py-2 text-sm"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white"
+            >
+              {saving
+                ? "Saving..."
+                : editingEqId
+                ? "Save Changes"
+                : "Add Equipment"}
+            </button>
+          </div>
+        </form>
+      </ModalDialog>
+
+      {/* Edit Port Modal */}
+      <ModalDialog
+        open={Boolean(editingPort)}
+        onClose={() => setEditingPort(null)}
+        title={
+          editingPort
+            ? `Edit Port: ${editingPort.equipmentName} : ${editingPort.name}`
+            : "Edit Port"
+        }
+      >
+        {editingPort ? (
+          <form onSubmit={handleUpdatePort} className="space-y-4">
+            {modalError ? (
+              <p className="rounded-lg bg-red-50 p-2.5 text-xs text-red-700">
+                {modalError}
+              </p>
+            ) : null}
+            <div>
+              <label
+                htmlFor="edit-port-name"
+                className="block text-xs font-medium text-slate-700 mb-1"
+              >
+                Port Name
+              </label>
+              <input
+                id="edit-port-name"
+                required
+                autoFocus
+                value={editingPort.name}
+                onChange={(e) =>
+                  setEditingPort({ ...editingPort, name: e.target.value })
+                }
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="edit-port-type"
+                className="block text-xs font-medium text-slate-700 mb-1"
+              >
+                Port Type
+              </label>
+              <select
+                id="edit-port-type"
+                value={editingPort.portType}
+                onChange={(e) =>
+                  setEditingPort({
+                    ...editingPort,
+                    portType: e.target.value as (typeof portTypes)[number],
+                  })
+                }
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              >
+                {portTypes.map((pt) => (
+                  <option key={pt} value={pt}>
+                    {formatPortType(pt)}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setEditingPort(null)}
+                className="rounded-lg border border-slate-300 px-4 py-2 text-sm"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={saving}
+                className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white"
+              >
+                {saving ? "Saving..." : "Save Port"}
+              </button>
+            </div>
+          </form>
+        ) : null}
+      </ModalDialog>
+
+      {/* Add Ports Modal */}
+      <ModalDialog
+        open={Boolean(addPortEq)}
+        onClose={() => setAddPortEq(null)}
+        title={addPortEq ? `Add Ports to ${addPortEq.name}` : "Add Ports"}
+      >
+        <form onSubmit={handleAddPort} className="space-y-4">
+          {modalError ? (
+            <p className="rounded-lg bg-red-50 p-2.5 text-xs text-red-700">
+              {modalError}
+            </p>
+          ) : null}
+          <PortBuilder groups={addPortGroups} onChange={setAddPortGroups} />
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setAddPortEq(null)}
+              className="rounded-lg border border-slate-300 px-4 py-2 text-sm"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white"
+            >
+              Add Ports
+            </button>
+          </div>
+        </form>
+      </ModalDialog>
+
+      {/* Connect Port Modal */}
+      <ModalDialog
+        open={Boolean(connectPort)}
+        onClose={() => setConnectPort(null)}
+        title={
+          connectPort
+            ? `Connect ${connectPort.equipmentName} : ${connectPort.portName}`
+            : "Connect Port"
+        }
+      >
+        <form onSubmit={handleCreateConnection} className="space-y-4">
+          {modalError ? (
+            <p className="rounded-lg bg-red-50 p-2.5 text-xs text-red-700">
+              {modalError}
+            </p>
+          ) : null}
+
+          <fieldset className="space-y-2">
+            <legend className="text-xs font-medium text-slate-700 mb-1">
+              Connection Target Type
+            </legend>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+              {(["strand", "cable", "port", "external"] as const).map((k) => (
+                <label
+                  key={k}
+                  className={`flex items-center justify-center gap-1.5 rounded-lg border px-2.5 py-2 cursor-pointer font-medium text-center ${
+                    connKind === k
+                      ? "border-blue-600 bg-blue-50 text-blue-700"
+                      : "border-slate-200 bg-white text-slate-700"
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="connKind"
+                    checked={connKind === k}
+                    onChange={() => setConnKind(k)}
+                    className="sr-only"
+                  />
+                  <span>
+                    {k === "strand"
+                      ? "Fiber / Pigtail"
+                      : k === "cable"
+                      ? "Ethernet / Patch Cable"
+                      : k === "port"
+                      ? "Equipment Port"
+                      : "Consumer Text"}
+                  </span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+
+          {connKind === "strand" ? (
+            <div>
+              <label
+                htmlFor="conn-strand"
+                className="block text-xs font-medium text-slate-700 mb-1"
+              >
+                Fiber Strand / Pigtail
+              </label>
+              <select
+                id="conn-strand"
+                required
+                value={connStrandId}
+                onChange={(e) => setConnStrandId(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              >
+                <option value="">Select strand...</option>
+                {availableStrandsHere.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.cableName} - {s.label} ({s.remote})
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : connKind === "cable" ? (
+            <div>
+              <label
+                htmlFor="conn-cable"
+                className="block text-xs font-medium text-slate-700 mb-1"
+              >
+                Ethernet / Fiber Patch Cable
+              </label>
+              <select
+                id="conn-cable"
+                required
+                value={connCableId}
+                onChange={(e) => setConnCableId(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              >
+                <option value="">Select cable...</option>
+                {availableCablesHere.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name} ({c.category} → {c.remote})
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : connKind === "port" ? (
+            <div>
+              <label
+                htmlFor="conn-portb"
+                className="block text-xs font-medium text-slate-700 mb-1"
+              >
+                Target Equipment Port
+              </label>
+              <select
+                id="conn-portb"
+                required
+                value={connPortBId}
+                onChange={(e) => setConnPortBId(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              >
+                <option value="">Select port...</option>
+                {freePortsHere
+                  .filter((p) => p.id !== connectPort?.id)
+                  .map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.label}
+                    </option>
+                  ))}
+              </select>
+            </div>
+          ) : (
+            <div>
+              <label
+                htmlFor="conn-external"
+                className="block text-xs font-medium text-slate-700 mb-1"
+              >
+                Connected Device / Consumer Description
+              </label>
+              <input
+                id="conn-external"
+                required
+                value={connExternalText}
+                onChange={(e) => setConnExternalText(e.target.value)}
+                placeholder="to consumer devices"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+          )}
+
+          <div>
+            <label
+              htmlFor="conn-label"
+              className="block text-xs font-medium text-slate-700 mb-1"
+            >
+              Patch Note / Label (optional)
+            </label>
+            <input
+              id="conn-label"
+              value={connLabel}
+              onChange={(e) => setConnLabel(e.target.value)}
+              placeholder="Cat6 patch or SC/APC"
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            />
+          </div>
+
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setConnectPort(null)}
+              className="rounded-lg border border-slate-300 px-4 py-2 text-sm"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white"
+            >
+              Connect
+            </button>
+          </div>
+        </form>
+      </ModalDialog>
+
+      {/* Bulk External Label Modal */}
+      <ModalDialog
+        open={bulkExternalOpen}
+        onClose={() => setBulkExternalOpen(false)}
+        title={`Mark ${selectedPorts.length} Port(s) as Connected`}
+      >
+        <form onSubmit={handleBulkExternal} className="space-y-4">
+          {modalError ? (
+            <p className="rounded-lg bg-red-50 p-2.5 text-xs text-red-700">
+              {modalError}
+            </p>
+          ) : null}
+          <div>
+            <label
+              htmlFor="bulk-external-text"
+              className="block text-xs font-medium text-slate-700 mb-1"
+            >
+              External Connection Text
+            </label>
+            <input
+              id="bulk-external-text"
+              required
+              autoFocus
+              value={bulkExternalText}
+              onChange={(e) => setBulkExternalText(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setBulkExternalOpen(false)}
+              className="rounded-lg border border-slate-300 px-4 py-2 text-sm"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white"
+            >
+              Apply to Selected Ports
+            </button>
+          </div>
+        </form>
+      </ModalDialog>
+    </div>
+  );
+}

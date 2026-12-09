@@ -12,6 +12,18 @@ import {
 
 const addPortsSchema = z.union([
   z.object({
+    ports: z
+      .array(
+        z.object({
+          name: z.string().trim().min(1).max(64),
+          portType: z.enum(portTypes).default("ethernet"),
+          notes: z.string().trim().max(500).optional().nullable(),
+        })
+      )
+      .min(1)
+      .max(128),
+  }),
+  z.object({
     name: z.string().trim().min(1).max(64),
     portType: z.enum(portTypes).default("ethernet"),
     notes: z.string().trim().max(500).optional().nullable(),
@@ -51,7 +63,17 @@ export async function POST(
     const nextOrder = existing.length + 1;
 
     const body = addPortsSchema.parse(await req.json());
-    if ("bulk" in body) {
+    if ("ports" in body) {
+      await db.insert(equipmentPorts).values(
+        body.ports.map((p, idx) => ({
+          equipmentId,
+          name: p.name,
+          portType: p.portType,
+          sortOrder: nextOrder + idx,
+          notes: p.notes || null,
+        }))
+      );
+    } else if ("bulk" in body) {
       const { prefix, start, end, portType } = body.bulk;
       if (end < start || end - start > 128) {
         return jsonError("Bulk port range must be between 0 and 128 ports.", 400);

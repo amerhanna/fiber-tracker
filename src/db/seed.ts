@@ -14,6 +14,7 @@ import {
 } from "./schema";
 import { hashPassword } from "../lib/auth";
 import { guessFiberColorHex } from "../lib/colors";
+import { ensureDefaultTemplates } from "./default-templates";
 
 async function ensureUser(username: string, password: string, displayName: string) {
   const existing = await db
@@ -205,6 +206,7 @@ async function ensureSplice(
 
 async function main() {
   await ensureUser("admin", "admin123", "Network Operator");
+  await ensureDefaultTemplates();
 
   const site3Root = await ensureSite(
     "3-root",

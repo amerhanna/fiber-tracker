@@ -14,6 +14,7 @@ import {
   jsonError,
   requireApiSession,
 } from "@/lib/api-helpers";
+import { buildPigtailPeerMap } from "@/lib/topology-rules";
 
 const createBoxSchema = z.object({
   siteId: z.number().int().positive(),
@@ -44,6 +45,7 @@ export async function GET(req: NextRequest) {
   const siteMap = new Map(allSites.map((s) => [s.id, s.name]));
   const strandMap = new Map(allStrands.map((s) => [s.id, s]));
   const cableMap = new Map(allCables.map((c) => [c.id, c]));
+  const pigtailPeerMap = buildPigtailPeerMap(allSplices, strandMap, cableMap);
 
   return NextResponse.json({
     spliceBoxes: allBoxes.map((b) => ({
@@ -54,18 +56,36 @@ export async function GET(req: NextRequest) {
         .map((sp) => {
           const sA = strandMap.get(sp.strandAId);
           const sB = strandMap.get(sp.strandBId);
+          const cA = sA ? cableMap.get(sA.cableId) : null;
+          const cB = sB ? cableMap.get(sB.cableId) : null;
           return {
             ...sp,
             strandA: sA
               ? {
                   ...sA,
-                  cableName: cableMap.get(sA.cableId)?.name ?? "?",
+                  cableName: cA?.name ?? "?",
+                  splicedToLabel:
+                    cA?.category === "pigtail"
+                      ? pigtailPeerMap.get(sA.id)?.label ?? null
+                      : null,
+                  splicedToColorHex:
+                    cA?.category === "pigtail"
+                      ? pigtailPeerMap.get(sA.id)?.colorHex ?? null
+                      : null,
                 }
               : null,
             strandB: sB
               ? {
                   ...sB,
-                  cableName: cableMap.get(sB.cableId)?.name ?? "?",
+                  cableName: cB?.name ?? "?",
+                  splicedToLabel:
+                    cB?.category === "pigtail"
+                      ? pigtailPeerMap.get(sB.id)?.label ?? null
+                      : null,
+                  splicedToColorHex:
+                    cB?.category === "pigtail"
+                      ? pigtailPeerMap.get(sB.id)?.colorHex ?? null
+                      : null,
                 }
               : null,
           };

@@ -48,6 +48,61 @@ export function guessFiberColorHex(label: string): string {
   return "#64748b";
 }
 
+export function formatCableCategory(category: string): string {
+  switch (category) {
+    case "fiber":
+      return "Fiber";
+    case "fiber_patch":
+      return "Fiber patch cable";
+    case "pigtail":
+      return "Pigtail";
+    case "ethernet":
+      return "Ethernet";
+    default:
+      return "Other";
+  }
+}
+
+export function formatPortType(portType: string): string {
+  switch (portType) {
+    case "fiber":
+      return "Fiber";
+    case "direct_fiber":
+      return "Direct fiber";
+    case "fiber_pair":
+      return "Fiber pair (RX/TX)";
+    case "ethernet":
+      return "Ethernet";
+    case "sfp":
+      return "SFP";
+    default:
+      return "Other";
+  }
+}
+
+export function formatEquipmentType(type: string): string {
+  switch (type) {
+    case "switch":
+      return "Switch";
+    case "media_converter":
+      return "Media converter";
+    case "router":
+      return "Router";
+    case "olt":
+      return "OLT";
+    case "ont":
+      return "ONT / ONU";
+    case "splitter":
+      return "Optical splitter";
+    case "patch_panel":
+      return "Patch panel";
+    case "consumer_device":
+      return "Consumer device";
+    default:
+      return "Other";
+  }
+}
+
 export function isLightHex(hex: string): boolean {
   const clean = hex.replace("#", "");
   if (clean.length !== 6) return false;

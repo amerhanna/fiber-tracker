@@ -34,6 +34,12 @@ export async function POST(
       .where(eq(cables.id, cableId))
       .limit(1);
     if (!cable) return jsonError("Cable not found", 404);
+    if (cable.category !== "fiber" && cable.category !== "pigtail") {
+      return jsonError(
+        `Cannot add fiber strands to a "${cable.category}" cable.`,
+        400
+      );
+    }
 
     const existing = await db
       .select()

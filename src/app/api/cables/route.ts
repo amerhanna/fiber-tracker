@@ -2,8 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { asc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { cableCategories, cables, cableStrands, sites } from "@/db/schema";
+import { cableCategories, cables, cableStrands, sites, splices } from "@/db/schema";
 import { guessFiberColorHex, TIA_598_COLORS } from "@/lib/colors";
+import { buildPigtailPeerMap } from "@/lib/topology-rules";
 import {
   handleRouteError,
   jsonError,
@@ -33,23 +34,40 @@ export async function GET() {
   const auth = await requireApiSession();
   if ("error" in auth) return auth.error;
 
-  const [allSites, allCables, allStrands] = await Promise.all([
+  const [allSites, allCables, allStrands, allSplices] = await Promise.all([
     db.select().from(sites),
     db.select().from(cables).orderBy(asc(cables.name)),
     db
       .select()
       .from(cableStrands)
       .orderBy(asc(cableStrands.sortOrder), asc(cableStrands.id)),
+    db.select().from(splices),
   ]);
 
   const siteMap = new Map(allSites.map((s) => [s.id, s.name]));
+  const cableMap = new Map(allCables.map((c) => [c.id, c]));
+  const strandMap = new Map(allStrands.map((s) => [s.id, s]));
+  const pigtailPeerMap = buildPigtailPeerMap(allSplices, strandMap, cableMap);
 
   return NextResponse.json({
     cables: allCables.map((c) => ({
       ...c,
       siteAName: siteMap.get(c.siteAId) ?? "?",
       siteBName: c.siteBId ? siteMap.get(c.siteBId) ?? "?" : null,
-      strands: allStrands.filter((s) => s.cableId === c.id),
+      strands:
+        c.category === "fiber" || c.category === "pigtail"
+          ? allStrands
+              .filter((s) => s.cableId === c.id)
+              .map((s) => {
+                const peer =
+                  c.category === "pigtail" ? pigtailPeerMap.get(s.id) : undefined;
+                return {
+                  ...s,
+                  splicedToLabel: peer?.label ?? null,
+                  splicedToColorHex: peer?.colorHex ?? null,
+                };
+              })
+          : [],
     })),
   });
 }
@@ -81,25 +99,31 @@ export async function POST(req: NextRequest) {
       name: body.name,
       category: body.category,
       siteAId: body.siteAId,
-      siteBId: body.siteBId ?? (body.category === "pigtail" ? body.siteAId : null),
+      siteBId:
+        body.siteBId ??
+        (body.category === "pigtail" || body.category === "fiber_patch"
+          ? body.siteAId
+          : null),
       notes: body.notes || null,
     });
     const cableId = res.insertId;
 
     let strandDefs: Array<{ label: string; colorHex: string }> = [];
-    if (body.strands && body.strands.length > 0) {
-      strandDefs = body.strands.map((s) => ({
-        label: s.label,
-        colorHex: s.colorHex || guessFiberColorHex(s.label),
-      }));
-    } else if (body.preset === "pigtail" || body.category === "pigtail") {
+    if (body.category === "pigtail") {
       strandDefs = [{ label: body.name, colorHex: "#e2e8f0" }];
-    } else if (body.preset === "4-fiber") {
-      strandDefs = TIA_598_COLORS.slice(0, 4);
-    } else if (body.preset === "6-fiber") {
-      strandDefs = TIA_598_COLORS.slice(0, 6);
-    } else if (body.preset === "12-fiber") {
-      strandDefs = TIA_598_COLORS.slice(0, 12);
+    } else if (body.category === "fiber") {
+      if (body.strands && body.strands.length > 0) {
+        strandDefs = body.strands.map((s) => ({
+          label: s.label,
+          colorHex: s.colorHex || guessFiberColorHex(s.label),
+        }));
+      } else if (body.preset === "4-fiber") {
+        strandDefs = TIA_598_COLORS.slice(0, 4);
+      } else if (body.preset === "6-fiber") {
+        strandDefs = TIA_598_COLORS.slice(0, 6);
+      } else if (body.preset === "12-fiber") {
+        strandDefs = TIA_598_COLORS.slice(0, 12);
+      }
     }
 
     if (strandDefs.length > 0) {

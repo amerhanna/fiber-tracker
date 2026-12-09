@@ -3,7 +3,8 @@ import { drizzle } from "drizzle-orm/mysql2";
 import * as schema from "./schema";
 
 const DATABASE_URL =
-  process.env.DATABASE_URL ?? "mysql://root:root@localhost:3306/fiber_tracker";
+  process.env.DATABASE_URL ??
+  "mysql://root:root@localhost:3306/fiber_tracker?allowPublicKeyRetrieval=true";
 
 declare global {
   var __fiberTrackerPool: mysql.Pool | undefined;

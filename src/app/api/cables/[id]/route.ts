@@ -64,6 +64,9 @@ export async function PATCH(
     }
 
     await db.update(cables).set(updates).where(eq(cables.id, id));
+    if (body.category === "ethernet" || body.category === "fiber_patch") {
+      await db.delete(cableStrands).where(eq(cableStrands.cableId, id));
+    }
     const [cable] = await db.select().from(cables).where(eq(cables.id, id));
     if (!cable) return jsonError("Cable not found", 404);
     return NextResponse.json({ cable });

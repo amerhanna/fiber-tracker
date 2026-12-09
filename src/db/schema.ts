@@ -1,5 +1,6 @@
 import {
   int,
+  json,
   mysqlEnum,
   mysqlTable,
   text,
@@ -40,6 +41,7 @@ export const equipmentTypes = [
   "router",
   "olt",
   "ont",
+  "splitter",
   "patch_panel",
   "consumer_device",
   "other",
@@ -62,7 +64,14 @@ export const equipment = mysqlTable(
   (table) => [uniqueIndex("equipment_site_name_idx").on(table.siteId, table.name)]
 );
 
-export const portTypes = ["fiber", "ethernet", "sfp", "other"] as const;
+export const portTypes = [
+  "fiber",
+  "direct_fiber",
+  "fiber_pair",
+  "ethernet",
+  "sfp",
+  "other",
+] as const;
 
 export const equipmentPorts = mysqlTable(
   "equipment_ports",
@@ -81,7 +90,13 @@ export const equipmentPorts = mysqlTable(
   ]
 );
 
-export const cableCategories = ["fiber", "pigtail", "ethernet", "other"] as const;
+export const cableCategories = [
+  "fiber",
+  "fiber_patch",
+  "pigtail",
+  "ethernet",
+  "other",
+] as const;
 
 export const cables = mysqlTable(
   "cables",
@@ -152,7 +167,7 @@ export const splices = mysqlTable("splices", {
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
-export const connectionKinds = ["strand", "port", "external"] as const;
+export const connectionKinds = ["strand", "cable", "port", "external"] as const;
 
 export const connections = mysqlTable("connections", {
   id: int("id").autoincrement().primaryKey(),
@@ -166,6 +181,9 @@ export const connections = mysqlTable("connections", {
   strandId: int("strand_id").references(() => cableStrands.id, {
     onDelete: "cascade",
   }),
+  cableId: int("cable_id").references(() => cables.id, {
+    onDelete: "cascade",
+  }),
   portBId: int("port_b_id").references(() => equipmentPorts.id, {
     onDelete: "cascade",
   }),
@@ -174,8 +192,29 @@ export const connections = mysqlTable("connections", {
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
+export interface TemplatePortDef {
+  name: string;
+  portType: (typeof portTypes)[number];
+}
+
+export const equipmentTemplates = mysqlTable(
+  "equipment_templates",
+  {
+    id: int("id").autoincrement().primaryKey(),
+    name: varchar("name", { length: 128 }).notNull(),
+    type: mysqlEnum("type", equipmentTypes).default("other").notNull(),
+    model: varchar("model", { length: 128 }),
+    defaultPorts: json("default_ports").$type<TemplatePortDef[]>().notNull(),
+    notes: text("notes"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at").defaultNow().onUpdateNow().notNull(),
+  },
+  (table) => [uniqueIndex("equipment_templates_name_idx").on(table.name)]
+);
+
 export type User = typeof users.$inferSelect;
 export type Site = typeof sites.$inferSelect;
+export type EquipmentTemplate = typeof equipmentTemplates.$inferSelect;
 export type Equipment = typeof equipment.$inferSelect;
 export type EquipmentPort = typeof equipmentPorts.$inferSelect;
 export type Cable = typeof cables.$inferSelect;

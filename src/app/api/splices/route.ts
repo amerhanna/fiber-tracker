@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { spliceBoxes, splices } from "@/db/schema";
+import { cables, cableStrands, spliceBoxes, splices } from "@/db/schema";
 import {
   handleRouteError,
   jsonError,
@@ -62,6 +62,41 @@ export async function POST(req: NextRequest) {
       .select()
       .from(splices)
       .where(eq(splices.id, res.insertId));
+
+    // Sync spliced pigtail strand label & color to match the spliced fiber
+    const [cableA] = await db
+      .select()
+      .from(cables)
+      .where(eq(cables.id, strandA.cableId))
+      .limit(1);
+    const [cableB] = await db
+      .select()
+      .from(cables)
+      .where(eq(cables.id, strandB.cableId))
+      .limit(1);
+
+    if (cableA?.category === "pigtail" && cableB && cableB.category !== "pigtail") {
+      await db
+        .update(cableStrands)
+        .set({
+          label: `${strandB.cableName}-${strandB.label}`,
+          colorHex: strandB.colorHex,
+        })
+        .where(eq(cableStrands.id, strandA.id));
+    } else if (
+      cableB?.category === "pigtail" &&
+      cableA &&
+      cableA.category !== "pigtail"
+    ) {
+      await db
+        .update(cableStrands)
+        .set({
+          label: `${strandA.cableName}-${strandA.label}`,
+          colorHex: strandA.colorHex,
+        })
+        .where(eq(cableStrands.id, strandB.id));
+    }
+
     return NextResponse.json({ splice: created }, { status: 201 });
   } catch (err) {
     return handleRouteError(err);

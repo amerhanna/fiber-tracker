@@ -14,8 +14,9 @@ import { validateConnectionPlacement } from "@/lib/topology-rules";
 const singleConnectionSchema = z.object({
   siteId: z.number().int().positive(),
   portAId: z.number().int().positive(),
-  kind: z.enum(["strand", "port", "external"]),
+  kind: z.enum(["strand", "cable", "port", "external"]),
   strandId: z.number().int().positive().nullable().optional(),
+  cableId: z.number().int().positive().nullable().optional(),
   portBId: z.number().int().positive().nullable().optional(),
   externalText: z.string().trim().max(255).nullable().optional(),
   label: z.string().trim().max(128).nullable().optional(),
@@ -79,6 +80,11 @@ export async function POST(req: NextRequest) {
       return jsonError("Fiber strand not found", 404);
     }
 
+    const cable = body.cableId ? ctx.cablesById.get(body.cableId) : undefined;
+    if (body.kind === "cable" && !cable) {
+      return jsonError("Cable not found", 404);
+    }
+
     const portB = body.portBId ? ctx.portsById.get(body.portBId) : undefined;
     if (body.kind === "port" && !portB) {
       return jsonError("Target equipment port not found", 404);
@@ -89,6 +95,7 @@ export async function POST(req: NextRequest) {
       portA,
       kind: body.kind,
       strand,
+      cable,
       portB,
       externalText: body.externalText ?? undefined,
       splices: ctx.splices,
@@ -103,6 +110,7 @@ export async function POST(req: NextRequest) {
       portAId: body.portAId,
       kind: body.kind,
       strandId: body.kind === "strand" ? body.strandId! : null,
+      cableId: body.kind === "cable" ? body.cableId! : null,
       portBId: body.kind === "port" ? body.portBId! : null,
       externalText:
         body.kind === "external" ? body.externalText!.trim() : null,

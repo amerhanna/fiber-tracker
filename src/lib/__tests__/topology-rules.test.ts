@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildAllStrandPaths,
   TopologyGraph,
   traceFromStart,
   validateConnectionPlacement,
@@ -122,6 +123,7 @@ describe("topology-rules", () => {
           portAId: 100,
           kind: "strand",
           strandId: 50,
+          cableId: null,
           portBId: null,
           externalText: null,
         },
@@ -162,6 +164,7 @@ describe("topology-rules", () => {
           portAId: 11,
           kind: "strand",
           strandId: 2,
+          cableId: null,
           portBId: null,
           externalText: null,
           label: null,
@@ -172,6 +175,7 @@ describe("topology-rules", () => {
           portAId: 12,
           kind: "port",
           strandId: null,
+          cableId: null,
           portBId: 25,
           externalText: null,
           label: null,
@@ -186,9 +190,290 @@ describe("topology-rules", () => {
     expect(titles).toContain("fiber media converter : eth1");
     expect(titles).toContain("Media Conversion (fiber media converter)");
     expect(titles).toContain("fiber media converter : fiber1");
-    expect(titles).toContain("pigtail — pigtail");
+    expect(titles).toContain("pigtail (A-white)");
     expect(titles).toContain("Splice in splicebox1");
     expect(titles).toContain("A — white");
     expect(titles).toContain("Terminates at 2-roof");
+  });
+
+  it("supports direct port-to-port ethernet cable tracing across sites", () => {
+    const ethCable = {
+      id: 30,
+      name: "Eth-1-2",
+      category: "ethernet",
+      siteAId: 1,
+      siteBId: 2,
+    };
+
+    const errValid = validateConnectionPlacement({
+      siteId: 1,
+      portA: { id: 10, siteId: 1, label: "sw1 : port1" },
+      kind: "cable",
+      cable: ethCable,
+      splices: [],
+      connections: [],
+    });
+    expect(errValid).toBeNull();
+
+    const graph: TopologyGraph = {
+      sites: new Map([
+        [1, { id: 1, name: "1-roof" }],
+        [2, { id: 2, name: "2-roof" }],
+      ]),
+      cables: new Map([[30, ethCable]]),
+      strands: new Map(),
+      spliceBoxes: new Map(),
+      splices: [],
+      equipment: new Map([
+        [1, { id: 1, siteId: 1, name: "sw1", type: "switch" }],
+        [2, { id: 2, siteId: 2, name: "sw2", type: "switch" }],
+      ]),
+      ports: new Map([
+        [10, { id: 10, equipmentId: 1, name: "port1", portType: "ethernet" }],
+        [20, { id: 20, equipmentId: 2, name: "port1", portType: "ethernet" }],
+      ]),
+      connections: [
+        {
+          id: 1,
+          siteId: 1,
+          portAId: 10,
+          kind: "cable",
+          strandId: null,
+          cableId: 30,
+          portBId: null,
+          externalText: null,
+          label: null,
+        },
+        {
+          id: 2,
+          siteId: 2,
+          portAId: 20,
+          kind: "cable",
+          strandId: null,
+          cableId: 30,
+          portBId: null,
+          externalText: null,
+          label: null,
+        },
+      ],
+    };
+
+    const hops = traceFromStart(graph, { type: "port", id: 10 });
+    expect(hops.map((h) => h.title)).toEqual([
+      "sw1 : port1",
+      "Cable Eth-1-2 (ethernet)",
+      "sw2 : port1",
+    ]);
+  });
+
+  it("supports intra-site fiber_patch cable linking two ports without strands", () => {
+    const patchCable = {
+      id: 40,
+      name: "Patch-LC-1",
+      category: "fiber_patch",
+      siteAId: 1,
+      siteBId: 1,
+    };
+
+    const graph: TopologyGraph = {
+      sites: new Map([[1, { id: 1, name: "3-root" }]]),
+      cables: new Map([[40, patchCable]]),
+      strands: new Map(),
+      spliceBoxes: new Map(),
+      splices: [],
+      equipment: new Map([
+        [1, { id: 1, siteId: 1, name: "odf1", type: "patch_panel" }],
+        [2, { id: 2, siteId: 1, name: "sw1", type: "switch" }],
+      ]),
+      ports: new Map([
+        [10, { id: 10, equipmentId: 1, name: "lc1", portType: "fiber" }],
+        [20, { id: 20, equipmentId: 2, name: "sfp1", portType: "sfp" }],
+      ]),
+      connections: [
+        {
+          id: 1,
+          siteId: 1,
+          portAId: 10,
+          kind: "cable",
+          strandId: null,
+          cableId: 40,
+          portBId: null,
+          externalText: null,
+          label: null,
+        },
+        {
+          id: 2,
+          siteId: 1,
+          portAId: 20,
+          kind: "cable",
+          strandId: null,
+          cableId: 40,
+          portBId: null,
+          externalText: null,
+          label: null,
+        },
+      ],
+    };
+
+    const hops = traceFromStart(graph, { type: "port", id: 10 });
+    expect(hops.map((h) => h.title)).toEqual([
+      "odf1 : lc1",
+      "Cable Patch-LC-1 (fiber_patch)",
+      "sw1 : sfp1",
+    ]);
+  });
+
+  it("builds complete multi-site spliced strand paths for Strand View", () => {
+    const graph: TopologyGraph = {
+      sites: new Map([
+        [1, { id: 1, name: "2-roof" }],
+        [2, { id: 2, name: "3-roof" }],
+        [3, { id: 3, name: "5-roof" }],
+        [4, { id: 4, name: "6-roof" }],
+      ]),
+      cables: new Map([
+        [10, { id: 10, name: "pigtail-2r", category: "pigtail", siteAId: 1, siteBId: 1 }],
+        [11, { id: 11, name: "A", category: "fiber", siteAId: 1, siteBId: 2 }],
+        [12, { id: 12, name: "B", category: "fiber", siteAId: 2, siteBId: 3 }],
+        [13, { id: 13, name: "D", category: "fiber", siteAId: 3, siteBId: 4 }],
+        [14, { id: 14, name: "pigtail-6r", category: "pigtail", siteAId: 4, siteBId: 4 }],
+      ]),
+      strands: new Map([
+        [1, { id: 1, cableId: 10, label: "pigtail-2r", colorHex: "#e2e8f0" }],
+        [2, { id: 2, cableId: 11, label: "green", colorHex: "#16a34a" }],
+        [3, { id: 3, cableId: 12, label: "black", colorHex: "#18181b" }],
+        [4, { id: 4, cableId: 13, label: "black", colorHex: "#18181b" }],
+        [5, { id: 5, cableId: 14, label: "pigtail-6r", colorHex: "#e2e8f0" }],
+      ]),
+      spliceBoxes: new Map([
+        [101, { id: 101, siteId: 1, name: "sb-2roof" }],
+        [102, { id: 102, siteId: 2, name: "sb-3roof" }],
+        [103, { id: 103, siteId: 3, name: "sb-5roof" }],
+        [104, { id: 104, siteId: 4, name: "sb-6roof" }],
+      ]),
+      splices: [
+        { id: 1, spliceBoxId: 101, strandAId: 1, strandBId: 2, tray: "1" },
+        { id: 2, spliceBoxId: 102, strandAId: 2, strandBId: 3, tray: "1" },
+        { id: 3, spliceBoxId: 103, strandAId: 3, strandBId: 4, tray: "1" },
+        { id: 4, spliceBoxId: 104, strandAId: 4, strandBId: 5, tray: "1" },
+      ],
+      equipment: new Map([
+        [1, { id: 1, siteId: 4, name: "ont-6", type: "ont" }],
+      ]),
+      ports: new Map([
+        [50, { id: 50, equipmentId: 1, name: "pon1", portType: "direct_fiber" }],
+      ]),
+      connections: [
+        {
+          id: 1,
+          siteId: 4,
+          portAId: 50,
+          kind: "strand",
+          strandId: 5,
+          cableId: null,
+          portBId: null,
+          externalText: null,
+          label: null,
+        },
+      ],
+    };
+
+    const paths = buildAllStrandPaths(graph);
+    expect(paths).toHaveLength(1);
+    const p = paths[0];
+    expect(p.spliceCount).toBe(4);
+    expect(p.hasMismatch).toBe(true);
+    expect(p.startEndpoint.siteName).toBe("2-roof");
+    expect(p.endEndpoint.siteName).toBe("6-roof");
+    expect(p.endEndpoint.portLabel).toBe("ont-6 : pon1");
+
+    const segmentLabels = p.nodes
+      .filter((n) => n.kind === "segment")
+      .map((n) => `${n.cableName}:${n.strandLabel}`);
+    expect(segmentLabels).toEqual([
+      "pigtail-2r:pigtail-2r",
+      "A:green",
+      "B:black",
+      "D:black",
+      "pigtail-6r:pigtail-6r",
+    ]);
+  });
+
+  it("traces optical splitters downstream from input and upstream from an output without crossing outputs", () => {
+    const graph: TopologyGraph = {
+      sites: new Map([[1, { id: 1, name: "3-root" }]]),
+      cables: new Map([
+        [10, { id: 10, name: "A", category: "fiber", siteAId: 1, siteBId: 2 }],
+        [11, { id: 11, name: "B", category: "fiber", siteAId: 1, siteBId: 3 }],
+        [12, { id: 12, name: "C", category: "fiber", siteAId: 1, siteBId: 4 }],
+      ]),
+      strands: new Map([
+        [1, { id: 1, cableId: 10, label: "blue", colorHex: "#2563eb" }],
+        [2, { id: 2, cableId: 11, label: "red", colorHex: "#dc2626" }],
+        [3, { id: 3, cableId: 12, label: "yellow", colorHex: "#eab308" }],
+      ]),
+      spliceBoxes: new Map(),
+      splices: [],
+      equipment: new Map([
+        [1, { id: 1, siteId: 1, name: "splitter1", type: "splitter" }],
+      ]),
+      ports: new Map([
+        [100, { id: 100, equipmentId: 1, name: "in", portType: "direct_fiber" }],
+        [101, { id: 101, equipmentId: 1, name: "out1", portType: "direct_fiber" }],
+        [102, { id: 102, equipmentId: 1, name: "out2", portType: "direct_fiber" }],
+      ]),
+      connections: [
+        {
+          id: 1,
+          siteId: 1,
+          portAId: 100,
+          kind: "strand",
+          strandId: 1,
+          cableId: null,
+          portBId: null,
+          externalText: null,
+          label: null,
+        },
+        {
+          id: 2,
+          siteId: 1,
+          portAId: 101,
+          kind: "strand",
+          strandId: 2,
+          cableId: null,
+          portBId: null,
+          externalText: null,
+          label: null,
+        },
+        {
+          id: 3,
+          siteId: 1,
+          portAId: 102,
+          kind: "strand",
+          strandId: 3,
+          cableId: null,
+          portBId: null,
+          externalText: null,
+          label: null,
+        },
+      ],
+    };
+
+    // Downstream from input fans out to out1 and out2
+    const downHops = traceFromStart(graph, { type: "port", id: 100 });
+    const downTitles = downHops.map((h) => h.title);
+    expect(downTitles).toContain("splitter1 : in");
+    expect(downTitles).toContain("splitter1 : out1");
+    expect(downTitles).toContain("splitter1 : out2");
+    expect(downTitles).toContain("B — red");
+    expect(downTitles).toContain("C — yellow");
+
+    // Upstream from out1 goes through in -> A-blue, NOT to out2
+    const upHops = traceFromStart(graph, { type: "port", id: 101 });
+    const upTitles = upHops.map((h) => h.title);
+    expect(upTitles).toContain("splitter1 : out1");
+    expect(upTitles).toContain("splitter1 : in");
+    expect(upTitles).toContain("A — blue");
+    expect(upTitles).not.toContain("splitter1 : out2");
   });
 });

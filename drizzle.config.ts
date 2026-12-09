@@ -6,6 +6,8 @@ export default defineConfig({
   schema: "./src/db/schema.ts",
   dialect: "mysql",
   dbCredentials: {
-    url: process.env.DATABASE_URL ?? "mysql://root:root@localhost:3306/fiber_tracker",
+    url:
+      process.env.DATABASE_URL ??
+      "mysql://root:root@localhost:3306/fiber_tracker?allowPublicKeyRetrieval=true",
   },
 });

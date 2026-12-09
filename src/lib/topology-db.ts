@@ -6,11 +6,14 @@ import {
   connections,
   equipment,
   equipmentPorts,
+  equipmentTemplates,
   sites,
   spliceBoxes,
   splices,
 } from "@/db/schema";
 import {
+  buildPigtailPeerMap,
+  CableRef,
   ExistingConnectionRef,
   ExistingSpliceRef,
   isIntraSiteCable,
@@ -20,6 +23,7 @@ import {
 
 export async function loadValidationContext(): Promise<{
   strandsById: Map<number, StrandWithCable>;
+  cablesById: Map<number, CableRef>;
   splices: ExistingSpliceRef[];
   connections: ExistingConnectionRef[];
   portsById: Map<number, { id: number; siteId: number; label: string }>;
@@ -40,6 +44,16 @@ export async function loadValidationContext(): Promise<{
   const eqMap = new Map(allEq.map((e) => [e.id, e]));
 
   const strandsById = new Map<number, StrandWithCable>();
+  const cablesById = new Map<number, CableRef>();
+  for (const c of allCables) {
+    cablesById.set(c.id, {
+      id: c.id,
+      name: c.name,
+      category: c.category,
+      siteAId: c.siteAId,
+      siteBId: c.siteBId,
+    });
+  }
   for (const s of allStrands) {
     const c = cableMap.get(s.cableId);
     if (!c) continue;
@@ -47,6 +61,7 @@ export async function loadValidationContext(): Promise<{
       id: s.id,
       cableId: c.id,
       cableName: c.name,
+      cableCategory: c.category,
       label: s.label,
       colorHex: s.colorHex,
       siteAId: c.siteAId,
@@ -73,6 +88,7 @@ export async function loadValidationContext(): Promise<{
     portAId: c.portAId,
     kind: c.kind,
     strandId: c.strandId,
+    cableId: c.cableId,
     portBId: c.portBId,
     externalText: c.externalText,
   }));
@@ -88,7 +104,13 @@ export async function loadValidationContext(): Promise<{
     });
   }
 
-  return { strandsById, splices: spliceRefs, connections: connRefs, portsById };
+  return {
+    strandsById,
+    cablesById,
+    splices: spliceRefs,
+    connections: connRefs,
+    portsById,
+  };
 }
 
 export async function loadTopologyGraph(): Promise<TopologyGraph> {
@@ -170,6 +192,7 @@ export async function loadTopologyGraph(): Promise<TopologyGraph> {
       portAId: c.portAId,
       kind: c.kind,
       strandId: c.strandId,
+      cableId: c.cableId,
       portBId: c.portBId,
       externalText: c.externalText,
       label: c.label,
@@ -238,6 +261,7 @@ export async function loadSiteDetail(siteId: number) {
     siteEq,
     allPorts,
     allConns,
+    allTemplates,
   ] = await Promise.all([
     db.select().from(sites).orderBy(asc(sites.name)),
     db
@@ -262,6 +286,7 @@ export async function loadSiteDetail(siteId: number) {
       .from(equipmentPorts)
       .orderBy(asc(equipmentPorts.sortOrder), asc(equipmentPorts.id)),
     db.select().from(connections).orderBy(asc(connections.id)),
+    db.select().from(equipmentTemplates).orderBy(asc(equipmentTemplates.name)),
   ]);
 
   const siteMap = new Map(allSites.map((s) => [s.id, s]));
@@ -275,6 +300,9 @@ export async function loadSiteDetail(siteId: number) {
   const siteSplices = allSplices.filter((sp) => boxMap.has(sp.spliceBoxId));
   // All connections at THIS site
   const siteConns = allConns.filter((c) => c.siteId === siteId);
+
+  // Map pigtail strandId -> spliced fiber peer label & color
+  const pigtailPeerMap = buildPigtailPeerMap(siteSplices, strandMap, cableMap);
 
   // Need cable info for all cables referenced by strands in splices (all belong to siteCables)
   const describeStrandHere = (strandId: number) => {
@@ -321,17 +349,36 @@ export async function loadSiteDetail(siteId: number) {
       ? c.siteBId
       : c.siteAId;
     const remoteSite = remoteSiteId ? siteMap.get(remoteSiteId) ?? null : null;
-    const strands = allStrands
-      .filter((s) => s.cableId === c.id)
-      .map((s) => {
-        const terminationsHere = describeStrandHere(s.id);
-        const maxHere = intra ? 2 : 1;
+    const cableTerminationsHere = siteConns
+      .filter((conn) => conn.kind === "cable" && conn.cableId === c.id)
+      .map((conn) => {
+        const port = portMap.get(conn.portAId);
+        const eqRow = port ? eqMap.get(port.equipmentId) : null;
         return {
-          ...s,
-          terminationsHere,
-          availableHere: terminationsHere.length < maxHere,
+          refId: conn.id,
+          label: `${eqRow?.name ?? "?"} : ${port?.name ?? "?"}`,
         };
       });
+
+    const strands =
+      c.category === "fiber" || c.category === "pigtail"
+        ? allStrands
+            .filter((s) => s.cableId === c.id)
+            .map((s) => {
+              const terminationsHere = describeStrandHere(s.id);
+              const maxHere = intra ? 2 : 1;
+              const peer = c.category === "pigtail" ? pigtailPeerMap.get(s.id) : undefined;
+              return {
+                ...s,
+                splicedToLabel: peer?.label ?? null,
+                splicedToColorHex: peer?.colorHex ?? null,
+                terminationsHere,
+                availableHere: terminationsHere.length < maxHere,
+              };
+            })
+        : [];
+
+    const maxCableHere = intra ? 2 : 1;
 
     return {
       ...c,
@@ -340,6 +387,8 @@ export async function loadSiteDetail(siteId: number) {
         ? { id: remoteSite.id, name: remoteSite.name }
         : null,
       strands,
+      cableTerminationsHere,
+      availableAsCableHere: cableTerminationsHere.length < maxCableHere,
     };
   });
 
@@ -369,6 +418,14 @@ export async function loadSiteDetail(siteId: number) {
                 cableId: sA.cableId,
                 cableName: cA?.name ?? "?",
                 cableCategory: cA?.category ?? "fiber",
+                splicedToLabel:
+                  cA?.category === "pigtail"
+                    ? pigtailPeerMap.get(sA.id)?.label ?? null
+                    : null,
+                splicedToColorHex:
+                  cA?.category === "pigtail"
+                    ? pigtailPeerMap.get(sA.id)?.colorHex ?? null
+                    : null,
               }
             : null,
           strandB: sB
@@ -379,6 +436,14 @@ export async function loadSiteDetail(siteId: number) {
                 cableId: sB.cableId,
                 cableName: cB?.name ?? "?",
                 cableCategory: cB?.category ?? "fiber",
+                splicedToLabel:
+                  cB?.category === "pigtail"
+                    ? pigtailPeerMap.get(sB.id)?.label ?? null
+                    : null,
+                splicedToColorHex:
+                  cB?.category === "pigtail"
+                    ? pigtailPeerMap.get(sB.id)?.colorHex ?? null
+                    : null,
               }
             : null,
         };
@@ -400,7 +465,7 @@ export async function loadSiteDetail(siteId: number) {
 
         let connectionDetail: null | {
           id: number;
-          kind: "strand" | "port" | "external";
+          kind: "strand" | "cable" | "port" | "external";
           label: string | null;
           summary: string;
           strand?: {
@@ -409,6 +474,14 @@ export async function loadSiteDetail(siteId: number) {
             colorHex: string;
             cableId: number;
             cableName: string;
+            splicedToLabel?: string | null;
+            splicedToColorHex?: string | null;
+          };
+          cable?: {
+            id: number;
+            name: string;
+            category: string;
+            remoteSiteName: string | null;
           };
           peerPort?: {
             id: number;
@@ -423,11 +496,17 @@ export async function loadSiteDetail(siteId: number) {
           if (conn.kind === "strand" && conn.strandId) {
             const s = strandMap.get(conn.strandId);
             const c = s ? cableMap.get(s.cableId) : null;
+            const peer =
+              s && c?.category === "pigtail"
+                ? pigtailPeerMap.get(s.id)
+                : undefined;
             connectionDetail = {
               id: conn.id,
               kind: "strand",
               label: conn.label,
-              summary: c
+              summary: peer
+                ? `${c?.name ?? "pigtail"} (${peer.label})`
+                : c
                 ? c.category === "pigtail" && c.name === s?.label
                   ? c.name
                   : `${c.name} - ${s?.label ?? "?"}`
@@ -439,6 +518,38 @@ export async function loadSiteDetail(siteId: number) {
                     colorHex: s.colorHex,
                     cableId: s.cableId,
                     cableName: c?.name ?? "?",
+                    splicedToLabel: peer?.label ?? null,
+                    splicedToColorHex: peer?.colorHex ?? null,
+                  }
+                : undefined,
+            };
+          } else if (conn.kind === "cable" && conn.cableId) {
+            const c = cableMap.get(conn.cableId);
+            const intra = c ? isIntraSiteCable(c) : true;
+            const remoteId =
+              c && !intra
+                ? c.siteAId === siteId
+                  ? c.siteBId
+                  : c.siteAId
+                : null;
+            const remoteSiteName = remoteId
+              ? siteMap.get(remoteId)?.name ?? null
+              : null;
+            connectionDetail = {
+              id: conn.id,
+              kind: "cable",
+              label: conn.label,
+              summary: c
+                ? remoteSiteName
+                  ? `${c.name} (${c.category} → ${remoteSiteName})`
+                  : `${c.name} (${c.category})`
+                : "Cable",
+              cable: c
+                ? {
+                    id: c.id,
+                    name: c.name,
+                    category: c.category,
+                    remoteSiteName,
                   }
                 : undefined,
             };
@@ -489,5 +600,6 @@ export async function loadSiteDetail(siteId: number) {
     cables: cablesDetailed,
     spliceBoxes: spliceBoxesDetailed,
     equipment: equipmentDetailed,
+    equipmentTemplates: allTemplates,
   };
 }
