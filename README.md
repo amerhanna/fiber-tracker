@@ -2,9 +2,9 @@
 
 ISP fiber-optic network topology, splice-box, and equipment port manager. Track clusters, sites, multi-strand cables, fusion splices, device port connections, and end-to-end optical/copper trace paths.
 
-> **Doc Version:** 1.1.3
-> **Last Updated:** 2026-12-10 01:41 (+02:00)
-> **Architecture Hash:** `sha256:e20d8e6173e4656a`
+> **Doc Version:** 1.2.0
+> **Last Updated:** 2026-12-10 02:08 (+02:00)
+> **Architecture Hash:** `sha256:6a9cf236e0864b78`
 See [PROJECT_STRUCTURE.md](PROJECT_STRUCTURE.md) for the full architecture map, module boundaries, and extension recipes.
 
 ## Built With
@@ -46,7 +46,7 @@ Open [http://localhost:3000](http://localhost:3000) and sign in on `/login`.
 
 - `pnpm dev` — start the Next.js development server
 - `pnpm build` / `pnpm start` — build and run the production server
-- `pnpm test` — run Vitest unit tests (`src/lib/__tests__/topology-rules.test.ts`)
+- `pnpm test` — run Vitest unit tests (`src/lib/__tests__/`)
 - `pnpm lint` — run ESLint
 - `pnpm db:setup` — create the MySQL database, push schema, and run `src/db/seed.ts`
 - `pnpm db:push` — push Drizzle schema changes to MySQL

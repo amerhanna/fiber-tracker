@@ -1,8 +1,14 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Pencil, Plus, Trash2 } from "lucide-react";
+import { Eye, EyeOff, Pencil, Plus, ShieldCheck, Trash2, UserCog } from "lucide-react";
+import {
+  isAdminUsername,
+  MAX_PASSWORD_LENGTH,
+  MIN_PASSWORD_LENGTH,
+} from "@/lib/user-rules";
 import { ModalDialog } from "./ModalDialog";
 
 interface UserRow {
@@ -14,9 +20,11 @@ interface UserRow {
 export function UsersClient({
   initialUsers,
   currentUserId,
+  isAdmin,
 }: {
   initialUsers: UserRow[];
   currentUserId: number;
+  isAdmin: boolean;
 }) {
   const router = useRouter();
   const [users, setUsers] = useState(initialUsers);
@@ -25,8 +33,12 @@ export function UsersClient({
   const [username, setUsername] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [pageError, setPageError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [confirmDeleteUser, setConfirmDeleteUser] = useState<UserRow | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   async function refresh() {
     const res = await fetch("/api/users");
@@ -42,7 +54,9 @@ export function UsersClient({
     setUsername("");
     setDisplayName("");
     setPassword("");
+    setShowPassword(false);
     setError(null);
+    setPageError(null);
     setModalOpen(true);
   }
 
@@ -51,7 +65,9 @@ export function UsersClient({
     setUsername(u.username);
     setDisplayName(u.displayName ?? "");
     setPassword("");
+    setShowPassword(false);
     setError(null);
+    setPageError(null);
     setModalOpen(true);
   }
 
@@ -63,9 +79,11 @@ export function UsersClient({
       const url = editing ? `/api/users/${editing.id}` : "/api/users";
       const method = editing ? "PATCH" : "POST";
       const payload: Record<string, unknown> = {
-        username,
-        displayName: displayName || null,
+        displayName: displayName.trim() || null,
       };
+      if (!editing || !isAdminUsername(editing.username)) {
+        payload.username = username;
+      }
       if (!editing || password.trim().length > 0) {
         payload.password = password;
       }
@@ -87,16 +105,28 @@ export function UsersClient({
     }
   }
 
-  async function handleDelete(u: UserRow) {
-    if (!confirm(`Delete user "${u.username}"?`)) return;
-    const res = await fetch(`/api/users/${u.id}`, { method: "DELETE" });
-    const data = await res.json();
-    if (!res.ok) {
-      alert(data.error || "Failed to delete user");
-      return;
+  async function handleConfirmDelete() {
+    if (!confirmDeleteUser) return;
+    setDeleting(true);
+    setPageError(null);
+    try {
+      const res = await fetch(`/api/users/${confirmDeleteUser.id}`, {
+        method: "DELETE",
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setPageError(data.error || "Failed to delete user");
+        setConfirmDeleteUser(null);
+        return;
+      }
+      setConfirmDeleteUser(null);
+      await refresh();
+    } finally {
+      setDeleting(false);
     }
-    await refresh();
   }
+
+  const editingAdmin = editing ? isAdminUsername(editing.username) : false;
 
   return (
     <div className="space-y-6">
@@ -106,17 +136,37 @@ export function UsersClient({
             Users
           </h1>
           <p className="mt-1 text-sm text-slate-500">
-            Any signed-in operator can create, edit, reset passwords for, or remove accounts.
+            {isAdmin
+              ? "As admin, you can create users, edit accounts, reset passwords, or remove users."
+              : "Only the admin user can create users, reset passwords, or remove accounts."}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={openCreate}
-          className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700"
-        >
-          <Plus className="h-4 w-4" /> New User
-        </button>
+        {isAdmin ? (
+          <button
+            type="button"
+            onClick={openCreate}
+            className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700"
+          >
+            <Plus className="h-4 w-4" /> New User
+          </button>
+        ) : (
+          <Link
+            href="/account"
+            className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            <UserCog className="h-4 w-4" /> My Account
+          </Link>
+        )}
       </div>
+
+      {pageError ? (
+        <div
+          role="alert"
+          className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700"
+        >
+          {pageError}
+        </div>
+      ) : null}
 
       <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-xs">
         <table className="w-full text-left text-sm">
@@ -135,43 +185,68 @@ export function UsersClient({
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
-            {users.map((u) => (
-              <tr key={u.id}>
-                <th scope="row" className="px-4 py-3 font-mono font-bold text-slate-900">
-                  {u.username}
-                  {u.id === currentUserId ? (
-                    <span className="ml-2 rounded bg-blue-50 px-1.5 py-0.5 font-sans text-[11px] font-medium text-blue-700">
-                      you
-                    </span>
-                  ) : null}
-                </th>
-                <td className="px-4 py-3 text-slate-600">
-                  {u.displayName || "—"}
-                </td>
-                <td className="px-4 py-3 text-right">
-                  <div className="inline-flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => openEdit(u)}
-                      aria-label={`Edit user ${u.username}`}
-                      className="rounded p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-                    >
-                      <Pencil className="h-4 w-4" />
-                    </button>
-                    {u.id !== currentUserId ? (
-                      <button
-                        type="button"
-                        onClick={() => handleDelete(u)}
-                        aria-label={`Delete user ${u.username}`}
-                        className="rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
+            {users.map((u) => {
+              const rowIsAdmin = isAdminUsername(u.username);
+              const isSelf = u.id === currentUserId;
+
+              return (
+                <tr key={u.id}>
+                  <th
+                    scope="row"
+                    className="px-4 py-3 font-mono font-bold text-slate-900"
+                  >
+                    {u.username}
+                    {rowIsAdmin ? (
+                      <span className="ml-2 inline-flex items-center gap-1 rounded bg-amber-50 px-1.5 py-0.5 font-sans text-[11px] font-medium text-amber-800">
+                        <ShieldCheck className="h-3 w-3" />
+                        admin
+                      </span>
                     ) : null}
-                  </div>
-                </td>
-              </tr>
-            ))}
+                    {isSelf ? (
+                      <span className="ml-2 rounded bg-blue-50 px-1.5 py-0.5 font-sans text-[11px] font-medium text-blue-700">
+                        you
+                      </span>
+                    ) : null}
+                  </th>
+                  <td className="px-4 py-3 text-slate-600">
+                    {u.displayName || "—"}
+                  </td>
+                  <td className="px-4 py-3 text-right">
+                    {isAdmin ? (
+                      <div className="inline-flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => openEdit(u)}
+                          aria-label={`Edit user or reset password for ${u.username}`}
+                          className="rounded p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                        >
+                          <Pencil className="h-4 w-4" />
+                        </button>
+                        {!isSelf && !rowIsAdmin ? (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteUser(u)}
+                            aria-label={`Delete user ${u.username}`}
+                            className="rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        ) : null}
+                      </div>
+                    ) : isSelf ? (
+                      <Link
+                        href="/account"
+                        className="text-xs font-medium text-blue-600 hover:underline"
+                      >
+                        Edit my profile
+                      </Link>
+                    ) : (
+                      <span className="text-xs text-slate-400">—</span>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>
@@ -183,7 +258,10 @@ export function UsersClient({
       >
         <form onSubmit={handleSave} className="space-y-4">
           {error ? (
-            <p className="rounded-lg bg-red-50 p-2.5 text-xs text-red-700">
+            <p
+              role="alert"
+              className="rounded-lg bg-red-50 p-2.5 text-xs text-red-700"
+            >
               {error}
             </p>
           ) : null}
@@ -192,16 +270,28 @@ export function UsersClient({
               htmlFor="u-username"
               className="block text-xs font-medium text-slate-700 mb-1"
             >
-              Username
+              Username <span aria-hidden="true">*</span>
             </label>
             <input
               id="u-username"
+              name="username"
+              type="text"
               required
-              autoFocus
+              disabled={editingAdmin}
+              autoFocus={!editingAdmin}
+              autoComplete="username"
+              autoCorrect="off"
+              autoCapitalize="none"
+              spellCheck={false}
               value={username}
               onChange={(e) => setUsername(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              className="ft-input w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50 disabled:text-slate-500"
             />
+            {editingAdmin ? (
+              <p className="mt-1 text-xs text-slate-500">
+                The admin username cannot be changed.
+              </p>
+            ) : null}
           </div>
           <div>
             <label
@@ -212,9 +302,13 @@ export function UsersClient({
             </label>
             <input
               id="u-display"
+              name="displayName"
+              type="text"
+              autoComplete="name"
+              maxLength={128}
               value={displayName}
               onChange={(e) => setDisplayName(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              className="ft-input w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
             />
           </div>
           <div>
@@ -222,16 +316,44 @@ export function UsersClient({
               htmlFor="u-password"
               className="block text-xs font-medium text-slate-700 mb-1"
             >
-              {editing ? "New Password (leave blank to keep)" : "Password"}
+              {editing ? "Reset Password (leave blank to keep)" : "Password"}
+              {!editing ? <span aria-hidden="true"> *</span> : null}
             </label>
-            <input
-              id="u-password"
-              type="password"
-              required={!editing}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-            />
+            <p id="u-password-hint" className="mb-1.5 text-xs text-slate-500">
+              At least {MIN_PASSWORD_LENGTH} characters.
+            </p>
+            <div className="relative">
+              <input
+                id="u-password"
+                name="password"
+                type={showPassword ? "text" : "password"}
+                autoComplete="new-password"
+                required={!editing}
+                minLength={
+                  !editing || password.length > 0
+                    ? MIN_PASSWORD_LENGTH
+                    : undefined
+                }
+                maxLength={MAX_PASSWORD_LENGTH}
+                aria-describedby="u-password-hint"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className="ft-input w-full rounded-lg border border-slate-300 py-2 pl-3 pr-10 text-sm"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((v) => !v)}
+                aria-pressed={showPassword}
+                aria-label={showPassword ? "Hide password" : "Show password"}
+                className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-700"
+              >
+                {showPassword ? (
+                  <EyeOff className="h-4 w-4" />
+                ) : (
+                  <Eye className="h-4 w-4" />
+                )}
+              </button>
+            </div>
           </div>
           <div className="flex justify-end gap-2">
             <button
@@ -244,12 +366,46 @@ export function UsersClient({
             <button
               type="submit"
               disabled={saving}
-              className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white"
+              className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
             >
               {saving ? "Saving..." : editing ? "Save Changes" : "Create User"}
             </button>
           </div>
         </form>
+      </ModalDialog>
+
+      <ModalDialog
+        open={confirmDeleteUser !== null}
+        onClose={() => setConfirmDeleteUser(null)}
+        title="Delete User"
+        maxWidthClass="max-w-md"
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-slate-700">
+            Delete user{" "}
+            <span className="font-mono font-semibold text-slate-900">
+              {confirmDeleteUser?.username}
+            </span>
+            ? They will immediately lose access.
+          </p>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setConfirmDeleteUser(null)}
+              className="rounded-lg border border-slate-300 px-4 py-2 text-sm"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={handleConfirmDelete}
+              disabled={deleting}
+              className="rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-60"
+            >
+              {deleting ? "Deleting..." : "Delete User"}
+            </button>
+          </div>
+        </div>
       </ModalDialog>
     </div>
   );

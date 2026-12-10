@@ -33,3 +33,8 @@ dialog::backdrop {
   overflow: hidden;
   overscroll-behavior: contain;
 }
+
+.ft-input:user-invalid {
+  border-color: #dc2626;
+  background-color: #fef2f2;
+}

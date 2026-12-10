@@ -1,10 +1,18 @@
 import { NextResponse } from "next/server";
-import { getSession } from "@/lib/auth";
+import { requireCurrentUser } from "@/lib/api-helpers";
+import { isAdminUsername } from "@/lib/user-rules";
 
 export async function GET() {
-  const session = await getSession();
-  if (!session) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
-  return NextResponse.json({ user: session });
+  const current = await requireCurrentUser();
+  if ("error" in current) return current.error;
+
+  const { user } = current;
+  return NextResponse.json({
+    user: {
+      userId: user.id,
+      username: user.username,
+      displayName: user.displayName,
+      isAdmin: isAdminUsername(user.username),
+    },
+  });
 }

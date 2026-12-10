@@ -11,6 +11,7 @@ import {
   MapPin,
   Network,
   Route,
+  UserCog,
   Users,
 } from "lucide-react";
 
@@ -19,6 +20,7 @@ interface AppShellProps {
     userId: number;
     username: string;
     displayName: string | null;
+    isAdmin: boolean;
   };
   children: React.ReactNode;
 }
@@ -31,6 +33,7 @@ const NAV_ITEMS = [
   { href: "/equipment", label: "Equipment & Ports", icon: Cpu },
   { href: "/device-types", label: "Device Types", icon: Layers },
   { href: "/users", label: "Users", icon: Users },
+  { href: "/account", label: "My Account", icon: UserCog },
 ];
 
 export function AppShell({ user, children }: AppShellProps) {
@@ -89,14 +92,19 @@ export function AppShell({ user, children }: AppShellProps) {
         </nav>
 
         <div className="border-t border-slate-200 p-3 flex items-center justify-between gap-2">
-          <div className="min-w-0">
+          <Link
+            href="/account"
+            aria-label={`My Account (${user.displayName || user.username})`}
+            className="min-w-0 flex-1 rounded-lg px-2 py-1 -mx-1 hover:bg-slate-100 transition-colors"
+          >
             <div className="truncate text-xs font-semibold text-slate-900">
               {user.displayName || user.username}
             </div>
             <div className="truncate font-mono text-[11px] text-slate-500">
               @{user.username}
+              {user.isAdmin ? " · admin" : ""}
             </div>
-          </div>
+          </Link>
           <button
             type="button"
             onClick={handleLogout}

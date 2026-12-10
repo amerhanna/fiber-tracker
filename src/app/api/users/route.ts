@@ -6,17 +6,24 @@ import { users } from "@/db/schema";
 import { hashPassword } from "@/lib/auth";
 import {
   handleRouteError,
-  requireApiSession,
+  jsonError,
+  requireAdminSession,
+  requireCurrentUser,
 } from "@/lib/api-helpers";
+import {
+  MAX_PASSWORD_LENGTH,
+  MIN_PASSWORD_LENGTH,
+  validateUserCreation,
+} from "@/lib/user-rules";
 
 const createUserSchema = z.object({
   username: z.string().trim().min(2).max(64),
-  password: z.string().min(4).max(128),
+  password: z.string().min(MIN_PASSWORD_LENGTH).max(MAX_PASSWORD_LENGTH),
   displayName: z.string().trim().max(128).optional().nullable(),
 });
 
 export async function GET() {
-  const auth = await requireApiSession();
+  const auth = await requireCurrentUser();
   if ("error" in auth) return auth.error;
 
   const list = await db
@@ -34,11 +41,19 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
-  const auth = await requireApiSession();
+  const auth = await requireAdminSession();
   if ("error" in auth) return auth.error;
 
   try {
     const body = createUserSchema.parse(await req.json());
+    const creationError = validateUserCreation({
+      actorUsername: auth.user.username,
+      targetUsername: body.username,
+    });
+    if (creationError) {
+      return jsonError(creationError, 409);
+    }
+
     const [res] = await db.insert(users).values({
       username: body.username,
       passwordHash: hashPassword(body.password),

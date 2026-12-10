@@ -2,9 +2,9 @@
 
 Fiber Tracker is a full-stack ISP fiber-optic network, splice-box, and equipment port management application built with Next.js (App Router), React, TypeScript, Tailwind CSS, and Drizzle ORM backed by MySQL. It models clusters, sites, multi-strand cables, fusion splices, equipment ports, and end-to-end optical/copper trace paths behind cookie-based operator authentication.
 
-> **Doc Version:** 1.1.3
-> **Last Updated:** 2026-12-10 01:41 (+02:00)
-> **Architecture Hash:** `sha256:e20d8e6173e4656a`
+> **Doc Version:** 1.2.0
+> **Last Updated:** 2026-12-10 02:08 (+02:00)
+> **Architecture Hash:** `sha256:6a9cf236e0864b78`
 ## Documentation Versioning
 
 This document carries a content-based fingerprint so staleness can be verified without relying on commit hashes.
@@ -34,7 +34,7 @@ This document carries a content-based fingerprint so staleness can be verified w
   - [**`src/app/`**](src/app): Next.js App Router entry points, global styles ([globals.css](src/app/globals.css)), [login/](src/app/login/page.tsx), authenticated [**`(dashboard)/`**](src/app/(dashboard)) pages, and REST [**`api/`**](src/app/api) route handlers.
   - [**`src/components/`**](src/components): Client UI components (`*Client.tsx` page controllers), shared shell ([AppShell.tsx](src/components/AppShell.tsx)), topology visualizations ([SiteDiagram.tsx](src/components/SiteDiagram.tsx), [TraceModal.tsx](src/components/TraceModal.tsx)), and primitives ([ModalDialog.tsx](src/components/ModalDialog.tsx), [FiberBadge.tsx](src/components/FiberBadge.tsx), [PortIcon.tsx](src/components/PortIcon.tsx), [PortBuilder.tsx](src/components/PortBuilder.tsx)).
   - [**`src/db/`**](src/db): MySQL pool & Drizzle instance ([index.ts](src/db/index.ts)), relational schema ([schema.ts](src/db/schema.ts)), database creation ([setup.ts](src/db/setup.ts)), starter seed ([seed.ts](src/db/seed.ts)), default device templates ([default-templates.ts](src/db/default-templates.ts)), and non-destructive upgrade & test-cluster seed script ([migrate-patch.ts](src/db/migrate-patch.ts)).
-  - [**`src/lib/`**](src/lib): Pure domain rules & graph tracer ([topology-rules.ts](src/lib/topology-rules.ts)), DB loaders & cascading deletes ([topology-db.ts](src/lib/topology-db.ts)), auth helpers ([auth.ts](src/lib/auth.ts)), API response helpers ([api-helpers.ts](src/lib/api-helpers.ts)), TIA-598 color/label helpers ([colors.ts](src/lib/colors.ts)), and unit tests ([`__tests__/`](src/lib/__tests__/topology-rules.test.ts)).
+  - [**`src/lib/`**](src/lib): Pure domain rules & graph tracer ([topology-rules.ts](src/lib/topology-rules.ts)), user permission rules ([user-rules.ts](src/lib/user-rules.ts)), DB loaders & cascading deletes ([topology-db.ts](src/lib/topology-db.ts)), auth helpers ([auth.ts](src/lib/auth.ts)), API response helpers ([api-helpers.ts](src/lib/api-helpers.ts)), TIA-598 color/label helpers ([colors.ts](src/lib/colors.ts)), and unit tests ([`__tests__/`](src/lib/__tests__/topology-rules.test.ts)).
 - [**`public/`**](public): Static SVG assets served from `/`.
 - [**`scripts/`**](scripts): Tooling scripts, including [project_docs.py](scripts/project_docs.py) for documentation hashing and staleness checks.
 - **Root files**: [package.json](package.json), [drizzle.config.ts](drizzle.config.ts), [next.config.ts](next.config.ts), [eslint.config.mjs](eslint.config.mjs), [tsconfig.json](tsconfig.json), [Dockerfile](Dockerfile), [.env.example](.env.example), [.project-docs.json](.project-docs.json), [AGENTS.md](AGENTS.md).
@@ -57,12 +57,13 @@ All topology invariants and path-tracing algorithms live as pure TypeScript func
 
 ### Authentication & Request Lifecycle
 - **Sessions**: [auth.ts](src/lib/auth.ts) hashes passwords with `scryptSync` + per-user random salt and signs 7-day HS256 JWTs (`jose`) into the `httpOnly` cookie `ft_session` using `AUTH_SECRET`.
-- **Dashboard pages**: [DashboardLayout](src/app/(dashboard)/layout.tsx) runs `getSession()` on the server (`force-dynamic`) and redirects unauthenticated visitors to `/login`. Pages call loaders in [topology-db.ts](src/lib/topology-db.ts) and pass initial props to `*Client.tsx` components inside [AppShell.tsx](src/components/AppShell.tsx).
-- **API routes**: Handlers under `src/app/api/**` (except `auth/login`, `auth/logout`, `auth/me`) call `requireApiSession()`, validate JSON inputs with `zod`, check domain invariants via [topology-rules.ts](src/lib/topology-rules.ts), and map errors via `handleRouteError` in [api-helpers.ts](src/lib/api-helpers.ts) (`400` validation, `409` duplicate/FK or domain conflict, `500` unexpected).
+- **Dashboard pages**: [DashboardLayout](src/app/(dashboard)/layout.tsx) verifies `getSession()` and the live user record on the server (`force-dynamic`), redirecting unauthenticated or deleted visitors to `/login`. Pages pass initial props to `*Client.tsx` components inside [AppShell.tsx](src/components/AppShell.tsx).
+- **Self-service & admin user rules**: Pure rules in [user-rules.ts](src/lib/user-rules.ts) enforce that only the `admin` user (`requireAdminSession`) can create users, edit accounts, reset passwords, or delete users via `/users` and `/api/users/**`. Any signed-in user can update their own display name and password (verified against their current password) on `/account` ([AccountClient.tsx](src/components/AccountClient.tsx)) via `/api/account`.
+- **API routes**: Handlers under `src/app/api/**` (except `auth/login`, `auth/logout`) call `requireApiSession()`, `requireCurrentUser()`, or `requireAdminSession()`, validate JSON inputs with `zod`, check domain invariants via [topology-rules.ts](src/lib/topology-rules.ts) and [user-rules.ts](src/lib/user-rules.ts), and map errors via `handleRouteError` in [api-helpers.ts](src/lib/api-helpers.ts) (`400` validation, `403` admin-only, `409` duplicate/FK or domain conflict, `500` unexpected).
 
 ## Conventions & Boundaries
 
-- **Pure domain rules vs. DB layer**: Keep validation and graph traversal pure in [topology-rules.ts](src/lib/topology-rules.ts) so Vitest tests ([topology-rules.test.ts](src/lib/__tests__/topology-rules.test.ts)) run without MySQL; keep SQL/Drizzle queries in [topology-db.ts](src/lib/topology-db.ts) and route handlers.
+- **Pure domain rules vs. DB layer**: Keep validation and graph traversal pure in [topology-rules.ts](src/lib/topology-rules.ts) and [user-rules.ts](src/lib/user-rules.ts) so Vitest tests ([topology-rules.test.ts](src/lib/__tests__/topology-rules.test.ts), [user-rules.test.ts](src/lib/__tests__/user-rules.test.ts)) run without MySQL; keep SQL/Drizzle queries in [topology-db.ts](src/lib/topology-db.ts) and route handlers.
 - **Path alias & linting**: Import project modules via `@/*` (`./src/*` in [tsconfig.json](tsconfig.json)). ESLint uses `eslint-config-next/core-web-vitals` and `eslint-config-next/typescript` ([eslint.config.mjs](eslint.config.mjs)).
 - **Dynamic rendering**: All authenticated `(dashboard)` pages export `export const dynamic = "force-dynamic"` so cookie auth and live MySQL data are never statically cached.
 - **Cable naming**: `(site_a_id, name)` is unique in MySQL so pigtail names can repeat across sites; `POST /api/cables` additionally enforces global name uniqueness for non-pigtail cables.

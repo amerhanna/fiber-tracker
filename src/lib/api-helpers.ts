@@ -1,6 +1,24 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
+import { eq } from "drizzle-orm";
 import { ZodError } from "zod";
-import { getSession, SessionPayload } from "./auth";
+import { db } from "@/db";
+import { users } from "@/db/schema";
+import {
+  getSession,
+  SESSION_COOKIE_NAME,
+  SessionPayload,
+  signSessionToken,
+} from "./auth";
+import { isAdminUsername } from "./user-rules";
+
+export const SESSION_COOKIE_MAX_AGE = 60 * 60 * 24 * 7;
+
+export interface AuthenticatedDbUser {
+  id: number;
+  username: string;
+  displayName: string | null;
+  passwordHash: string;
+}
 
 export async function requireApiSession(): Promise<
   { session: SessionPayload } | { error: NextResponse }
@@ -12,6 +30,64 @@ export async function requireApiSession(): Promise<
     };
   }
   return { session };
+}
+
+export async function requireCurrentUser(): Promise<
+  { user: AuthenticatedDbUser } | { error: NextResponse }
+> {
+  const auth = await requireApiSession();
+  if ("error" in auth) return auth;
+
+  const [user] = await db
+    .select({
+      id: users.id,
+      username: users.username,
+      displayName: users.displayName,
+      passwordHash: users.passwordHash,
+    })
+    .from(users)
+    .where(eq(users.id, auth.session.userId))
+    .limit(1);
+
+  if (!user) {
+    return {
+      error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }),
+    };
+  }
+  return { user };
+}
+
+export async function requireAdminSession(): Promise<
+  { user: AuthenticatedDbUser } | { error: NextResponse }
+> {
+  const current = await requireCurrentUser();
+  if ("error" in current) return current;
+
+  if (!isAdminUsername(current.user.username)) {
+    return {
+      error: jsonError("Only the admin user can perform this action.", 403),
+    };
+  }
+  return current;
+}
+
+export async function attachSessionCookie(
+  res: NextResponse,
+  req: NextRequest,
+  payload: SessionPayload
+): Promise<void> {
+  const token = await signSessionToken(payload);
+  const isHttps =
+    req.nextUrl.protocol === "https:" ||
+    req.headers.get("x-forwarded-proto") === "https";
+
+  res.cookies.set(SESSION_COOKIE_NAME, token, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: isHttps,
+    path: "/",
+    maxAge: SESSION_COOKIE_MAX_AGE,
+  });
 }
 
 export function jsonError(message: string, status = 400) {
