@@ -2,9 +2,9 @@
 
 Fiber Tracker is a full-stack ISP fiber-optic network, splice-box, and equipment port management application built with Next.js (App Router), React, TypeScript, Tailwind CSS, and Drizzle ORM backed by MySQL. It models clusters, sites, multi-strand cables, fusion splices, equipment ports, and end-to-end optical/copper trace paths behind cookie-based operator authentication.
 
-> **Doc Version:** 1.2.1
-> **Last Updated:** 2026-12-10 02:34 (+02:00)
-> **Architecture Hash:** `sha256:d3b2822fbb3508cb`
+> **Doc Version:** 1.2.2
+> **Last Updated:** 2026-12-11 01:26 (+02:00)
+> **Architecture Hash:** `sha256:6a508fa2be36a5b0`
 ## Documentation Versioning
 
 This document carries a content-based fingerprint so staleness can be verified without relying on commit hashes.
@@ -47,7 +47,7 @@ The relational schema in [schema.ts](src/db/schema.ts) models a hierarchical ISP
 - **Clusters & Sites**: Every `site` belongs to one `cluster` (`onDelete: restrict`), has a globally unique `name`, and stores optional `mapX`/`mapY` coordinates for the cluster topology view.
 - **Cables & Strands**: `cables` have categories (`fiber`, `fiber_patch`, `pigtail`, `ethernet`, `other`). Inter-site cables connect `siteAId` and `siteBId` within the **same cluster** (`validateCableSameCluster`). Intra-site cables (`pigtail`, `fiber_patch`, or `siteBId === null || siteBId === siteAId`) terminate both ends inside a single site. Only `fiber` and `pigtail` cables have rows in `cable_strands`.
 - **Splice Boxes & Splices**: `splice_boxes` live at a site and hold `splices` linking two `cable_strands`. Splicing a `pigtail` strand to a non-pigtail fiber automatically syncs the pigtail strand's `label` and `colorHex` in `POST /api/splices` ([splices/route.ts](src/app/api/splices/route.ts)).
-- **Equipment, Ports & Templates**: `equipment` at a site contains ordered `equipment_ports`. Reusable presets live in `equipment_templates` (seeded by [default-templates.ts](src/db/default-templates.ts)).
+- **Equipment, Ports & Templates**: `equipment` at a site contains ordered `equipment_ports` (with `addressable` devices supporting optional `ipAddress` and `macAddress` fields, unlike non-addressable passive/blind devices). Reusable presets live in `equipment_templates` (seeded by [default-templates.ts](src/db/default-templates.ts)) with an `addressable` flag.
 - **Connections**: Links a site's `portAId` to a `kind` target: `strand` (`strandId`), `cable` (`cableId`), `port` (`portBId` on equipment in the same site), or `external` (`externalText`).
 
 ### Graph Tracing & Validation Boundary

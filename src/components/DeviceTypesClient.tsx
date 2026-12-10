@@ -20,6 +20,7 @@ export interface EquipmentTemplateRow {
   name: string;
   type: string;
   model: string | null;
+  addressable: boolean;
   defaultPorts: TemplatePortDef[];
   notes: string | null;
 }
@@ -36,6 +37,7 @@ export function DeviceTypesClient({
   const [name, setName] = useState("");
   const [type, setType] = useState<(typeof equipmentTypes)[number]>("ont");
   const [model, setModel] = useState("");
+  const [addressable, setAddressable] = useState(true);
   const [notes, setNotes] = useState("");
   const [portGroups, setPortGroups] = useState<PortGroupRow[]>(() =>
     createDefaultPortGroups()
@@ -57,6 +59,7 @@ export function DeviceTypesClient({
     setName("");
     setType("ont");
     setModel("");
+    setAddressable(true);
     setNotes("");
     setPortGroups([
       {
@@ -89,6 +92,7 @@ export function DeviceTypesClient({
     setName(tpl.name);
     setType(tpl.type as (typeof equipmentTypes)[number]);
     setModel(tpl.model ?? "");
+    setAddressable(tpl.addressable);
     setNotes(tpl.notes ?? "");
     setPortGroups(portDefsToGroups(tpl.defaultPorts));
     setError(null);
@@ -116,6 +120,7 @@ export function DeviceTypesClient({
           name,
           type,
           model: model || null,
+          addressable,
           notes: notes || null,
           defaultPorts,
         }),
@@ -179,6 +184,15 @@ export function DeviceTypesClient({
                       {tpl.model}
                     </span>
                   ) : null}
+                  {tpl.addressable ? (
+                    <span className="rounded bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
+                      Addressable
+                    </span>
+                  ) : (
+                    <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-500">
+                      Non-addressable
+                    </span>
+                  )}
                 </div>
                 {tpl.notes ? (
                   <p className="mt-1 text-xs text-slate-500">{tpl.notes}</p>
@@ -294,6 +308,27 @@ export function DeviceTypesClient({
               />
             </div>
           </div>
+
+          <label
+            htmlFor="dt-addressable"
+            className="flex items-start gap-2.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 cursor-pointer"
+          >
+            <input
+              id="dt-addressable"
+              type="checkbox"
+              checked={addressable}
+              onChange={(e) => setAddressable(e.target.checked)}
+              className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+            />
+            <span className="text-xs">
+              <span className="block font-medium text-slate-800">
+                Addressable device (IP &amp; MAC address)
+              </span>
+              <span className="block text-slate-500">
+                Enable for managed devices (switches, routers, ONUs, OLTs). Leave unchecked for passive or blind devices (splitters, unmanaged media converters).
+              </span>
+            </span>
+          </label>
 
           <div>
             <label

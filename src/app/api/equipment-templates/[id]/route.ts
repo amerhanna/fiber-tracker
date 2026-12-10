@@ -14,6 +14,7 @@ const updateTemplateSchema = z.object({
   name: z.string().trim().min(1).max(128).optional(),
   type: z.enum(equipmentTypes).optional(),
   model: z.string().trim().max(128).optional().nullable(),
+  addressable: z.boolean().optional(),
   notes: z.string().trim().max(2000).optional().nullable(),
   defaultPorts: z
     .array(
@@ -44,6 +45,7 @@ export async function PATCH(
     if (body.name !== undefined) updates.name = body.name;
     if (body.type !== undefined) updates.type = body.type;
     if (body.model !== undefined) updates.model = body.model || null;
+    if (body.addressable !== undefined) updates.addressable = body.addressable;
     if (body.notes !== undefined) updates.notes = body.notes || null;
     if (body.defaultPorts !== undefined) updates.defaultPorts = body.defaultPorts;
 

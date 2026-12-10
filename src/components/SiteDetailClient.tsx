@@ -124,6 +124,9 @@ export function SiteDetailClient({
   const [eqType, setEqType] =
     useState<(typeof equipmentTypes)[number]>("switch");
   const [eqModel, setEqModel] = useState("");
+  const [eqAddressable, setEqAddressable] = useState(false);
+  const [eqIpAddress, setEqIpAddress] = useState("");
+  const [eqMacAddress, setEqMacAddress] = useState("");
   const [eqNotes, setEqNotes] = useState("");
   const [eqPortGroups, setEqPortGroups] = useState<PortGroupRow[]>(() =>
     createDefaultPortGroups()
@@ -214,6 +217,11 @@ export function SiteDetailClient({
     if (!tpl) return;
     setEqType(tpl.type as (typeof equipmentTypes)[number]);
     setEqModel(tpl.model ?? "");
+    setEqAddressable(tpl.addressable);
+    if (!tpl.addressable) {
+      setEqIpAddress("");
+      setEqMacAddress("");
+    }
     setEqPortGroups(portDefsToGroups(tpl.defaultPorts));
   }
 
@@ -518,6 +526,9 @@ export function SiteDetailClient({
             name: eqName,
             type: eqType,
             model: eqModel || null,
+            addressable: eqAddressable,
+            ipAddress: eqAddressable ? eqIpAddress || null : null,
+            macAddress: eqAddressable ? eqMacAddress || null : null,
             notes: eqNotes || null,
           }),
         });
@@ -537,6 +548,9 @@ export function SiteDetailClient({
         name: eqName,
         type: eqType,
         model: eqModel || null,
+        addressable: eqAddressable,
+        ipAddress: eqAddressable ? eqIpAddress || null : null,
+        macAddress: eqAddressable ? eqMacAddress || null : null,
         notes: eqNotes || null,
         ports: expandPortGroups(eqPortGroups),
       };
@@ -554,6 +568,9 @@ export function SiteDetailClient({
       setEqModalOpen(false);
       setEqName("");
       setEqModel("");
+      setEqAddressable(false);
+      setEqIpAddress("");
+      setEqMacAddress("");
       setEqNotes("");
       setEqPortGroups(createDefaultPortGroups());
       await refresh();
@@ -784,6 +801,9 @@ export function SiteDetailClient({
               setEqName("");
               setEqType("switch");
               setEqModel("");
+              setEqAddressable(false);
+              setEqIpAddress("");
+              setEqMacAddress("");
               setEqNotes("");
               setEqPortGroups(createDefaultPortGroups());
               setEqModalOpen(true);
@@ -1699,6 +1719,16 @@ export function SiteDetailClient({
                             ({eq.model})
                           </span>
                         ) : null}
+                        {eq.ipAddress ? (
+                          <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[11px] text-slate-700">
+                            IP: {eq.ipAddress}
+                          </span>
+                        ) : null}
+                        {eq.macAddress ? (
+                          <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[11px] text-slate-700">
+                            MAC: {eq.macAddress}
+                          </span>
+                        ) : null}
                       </div>
                       <div className="flex items-center gap-2">
                         <button
@@ -1732,6 +1762,9 @@ export function SiteDetailClient({
                               eq.type as (typeof equipmentTypes)[number]
                             );
                             setEqModel(eq.model ?? "");
+                            setEqAddressable(eq.addressable);
+                            setEqIpAddress(eq.ipAddress ?? "");
+                            setEqMacAddress(eq.macAddress ?? "");
                             setEqNotes(eq.notes ?? "");
                             setEqModalOpen(true);
                           }}
@@ -2584,6 +2617,55 @@ export function SiteDetailClient({
               {modalError}
             </p>
           ) : null}
+          <label
+            htmlFor="eq-addressable"
+            className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 cursor-pointer"
+          >
+            <input
+              id="eq-addressable"
+              type="checkbox"
+              checked={eqAddressable}
+              onChange={(e) => setEqAddressable(e.target.checked)}
+              className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+            />
+            Addressable device (has IP &amp; MAC address)
+          </label>
+
+          {eqAddressable ? (
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label
+                  htmlFor="eq-ip"
+                  className="block text-xs font-medium text-slate-700 mb-1"
+                >
+                  IP Address (optional)
+                </label>
+                <input
+                  id="eq-ip"
+                  value={eqIpAddress}
+                  onChange={(e) => setEqIpAddress(e.target.value)}
+                  placeholder="e.g. 192.168.1.10"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="eq-mac"
+                  className="block text-xs font-medium text-slate-700 mb-1"
+                >
+                  MAC Address (optional)
+                </label>
+                <input
+                  id="eq-mac"
+                  value={eqMacAddress}
+                  onChange={(e) => setEqMacAddress(e.target.value)}
+                  placeholder="e.g. AA:BB:CC:DD:EE:FF"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm"
+                />
+              </div>
+            </div>
+          ) : null}
+
           {!editingEqId ? (
             <div>
               <label
@@ -2680,6 +2762,55 @@ export function SiteDetailClient({
               />
             </div>
           </div>
+
+          <label
+            htmlFor="eq-addressable"
+            className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 cursor-pointer"
+          >
+            <input
+              id="eq-addressable"
+              type="checkbox"
+              checked={eqAddressable}
+              onChange={(e) => setEqAddressable(e.target.checked)}
+              className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+            />
+            Addressable device (has IP &amp; MAC address)
+          </label>
+
+          {eqAddressable ? (
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label
+                  htmlFor="eq-ip"
+                  className="block text-xs font-medium text-slate-700 mb-1"
+                >
+                  IP Address (optional)
+                </label>
+                <input
+                  id="eq-ip"
+                  value={eqIpAddress}
+                  onChange={(e) => setEqIpAddress(e.target.value)}
+                  placeholder="e.g. 192.168.1.10"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="eq-mac"
+                  className="block text-xs font-medium text-slate-700 mb-1"
+                >
+                  MAC Address (optional)
+                </label>
+                <input
+                  id="eq-mac"
+                  value={eqMacAddress}
+                  onChange={(e) => setEqMacAddress(e.target.value)}
+                  placeholder="e.g. AA:BB:CC:DD:EE:FF"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm"
+                />
+              </div>
+            </div>
+          ) : null}
 
           {!editingEqId ? (
             <PortBuilder groups={eqPortGroups} onChange={setEqPortGroups} />

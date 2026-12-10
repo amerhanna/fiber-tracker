@@ -82,6 +82,9 @@ export interface SiteDetailData {
     name: string;
     type: string;
     model: string | null;
+    addressable: boolean;
+    ipAddress: string | null;
+    macAddress: string | null;
     notes: string | null;
     ports: Array<{
       id: number;

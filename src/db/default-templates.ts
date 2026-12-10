@@ -15,6 +15,7 @@ export const DEFAULT_EQUIPMENT_TEMPLATES: Array<{
     | "consumer_device"
     | "other";
   model: string;
+  addressable: boolean;
   defaultPorts: TemplatePortDef[];
   notes: string;
 }> = [
@@ -22,6 +23,7 @@ export const DEFAULT_EQUIPMENT_TEMPLATES: Array<{
     name: "D-Link ONU",
     type: "ont",
     model: "dlink-onu",
+    addressable: true,
     defaultPorts: [
       { name: "fiber1", portType: "direct_fiber", colorHex: "#16a34a" },
       { name: "eth1", portType: "ethernet", colorHex: "#eab308" },
@@ -32,6 +34,7 @@ export const DEFAULT_EQUIPMENT_TEMPLATES: Array<{
     name: "TP-Link TL-WR841N",
     type: "router",
     model: "TL-WR841N",
+    addressable: true,
     defaultPorts: [
       { name: "wan", portType: "ethernet", colorHex: "#2563eb" },
       { name: "lan1", portType: "ethernet", colorHex: "#eab308" },
@@ -45,6 +48,7 @@ export const DEFAULT_EQUIPMENT_TEMPLATES: Array<{
     name: "1x4 PLC Splitter",
     type: "splitter",
     model: "1x4 PLC",
+    addressable: false,
     defaultPorts: [
       { name: "in", portType: "direct_fiber", colorHex: "#2563eb" },
       { name: "out1", portType: "direct_fiber", colorHex: "#16a34a" },
@@ -58,6 +62,7 @@ export const DEFAULT_EQUIPMENT_TEMPLATES: Array<{
     name: "1x8 PLC Splitter",
     type: "splitter",
     model: "1x8 PLC",
+    addressable: false,
     defaultPorts: [
       { name: "in", portType: "direct_fiber", colorHex: "#2563eb" },
       ...Array.from({ length: 8 }, (_, i) => ({
@@ -72,6 +77,7 @@ export const DEFAULT_EQUIPMENT_TEMPLATES: Array<{
     name: "1x16 PLC Splitter",
     type: "splitter",
     model: "1x16 PLC",
+    addressable: false,
     defaultPorts: [
       { name: "in", portType: "direct_fiber", colorHex: "#2563eb" },
       ...Array.from({ length: 16 }, (_, i) => ({

@@ -1,4 +1,5 @@
 import {
+  boolean,
   int,
   json,
   mysqlEnum,
@@ -74,6 +75,9 @@ export const equipment = mysqlTable(
     name: varchar("name", { length: 128 }).notNull(),
     type: mysqlEnum("type", equipmentTypes).default("other").notNull(),
     model: varchar("model", { length: 128 }),
+    addressable: boolean("addressable").default(false).notNull(),
+    ipAddress: varchar("ip_address", { length: 64 }),
+    macAddress: varchar("mac_address", { length: 32 }),
     notes: text("notes"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at").defaultNow().onUpdateNow().notNull(),
@@ -225,6 +229,7 @@ export const equipmentTemplates = mysqlTable(
     name: varchar("name", { length: 128 }).notNull(),
     type: mysqlEnum("type", equipmentTypes).default("other").notNull(),
     model: varchar("model", { length: 128 }),
+    addressable: boolean("addressable").default(false).notNull(),
     defaultPorts: json("default_ports").$type<TemplatePortDef[]>().notNull(),
     notes: text("notes"),
     createdAt: timestamp("created_at").defaultNow().notNull(),

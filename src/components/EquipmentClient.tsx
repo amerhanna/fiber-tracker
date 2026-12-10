@@ -34,6 +34,9 @@ interface EquipmentRow {
   name: string;
   type: string;
   model: string | null;
+  addressable: boolean;
+  ipAddress: string | null;
+  macAddress: string | null;
   notes?: string | null;
   ports: EquipmentPortRow[];
 }
@@ -65,6 +68,9 @@ export function EquipmentClient({
   const [name, setName] = useState("");
   const [type, setType] = useState<(typeof equipmentTypes)[number]>("switch");
   const [model, setModel] = useState("");
+  const [addressable, setAddressable] = useState(false);
+  const [ipAddress, setIpAddress] = useState("");
+  const [macAddress, setMacAddress] = useState("");
   const [notes, setNotes] = useState("");
   const [portGroups, setPortGroups] = useState<PortGroupRow[]>(() =>
     createDefaultPortGroups()
@@ -104,6 +110,9 @@ export function EquipmentClient({
     setName("");
     setType("switch");
     setModel("");
+    setAddressable(false);
+    setIpAddress("");
+    setMacAddress("");
     setNotes("");
     setPortGroups(createDefaultPortGroups());
     setError(null);
@@ -116,6 +125,11 @@ export function EquipmentClient({
     if (!tpl) return;
     setType(tpl.type as (typeof equipmentTypes)[number]);
     setModel(tpl.model ?? "");
+    setAddressable(tpl.addressable);
+    if (!tpl.addressable) {
+      setIpAddress("");
+      setMacAddress("");
+    }
     setPortGroups(portDefsToGroups(tpl.defaultPorts));
   }
 
@@ -125,6 +139,9 @@ export function EquipmentClient({
     setName(eq.name);
     setType(eq.type as (typeof equipmentTypes)[number]);
     setModel(eq.model ?? "");
+    setAddressable(eq.addressable);
+    setIpAddress(eq.ipAddress ?? "");
+    setMacAddress(eq.macAddress ?? "");
     setNotes(eq.notes ?? "");
     setAddPortName("");
     setAddPortType("ethernet");
@@ -147,6 +164,9 @@ export function EquipmentClient({
             name,
             type,
             model: model || null,
+            addressable,
+            ipAddress: addressable ? ipAddress || null : null,
+            macAddress: addressable ? macAddress || null : null,
             notes: notes || null,
           }),
         });
@@ -170,6 +190,9 @@ export function EquipmentClient({
           name,
           type,
           model: model || null,
+          addressable,
+          ipAddress: addressable ? ipAddress || null : null,
+          macAddress: addressable ? macAddress || null : null,
           notes: notes || null,
           ports,
         }),
@@ -264,6 +287,8 @@ export function EquipmentClient({
       eq.name.toLowerCase().includes(q) ||
       eq.siteName.toLowerCase().includes(q) ||
       (eq.model ?? "").toLowerCase().includes(q) ||
+      (eq.ipAddress ?? "").toLowerCase().includes(q) ||
+      (eq.macAddress ?? "").toLowerCase().includes(q) ||
       eq.ports.some(
         (p) =>
           p.name.toLowerCase().includes(q) ||
@@ -341,6 +366,16 @@ export function EquipmentClient({
                     </span>
                     {eq.model ? (
                       <span className="text-xs text-slate-500">({eq.model})</span>
+                    ) : null}
+                    {eq.ipAddress ? (
+                      <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[11px] text-slate-700">
+                        IP: {eq.ipAddress}
+                      </span>
+                    ) : null}
+                    {eq.macAddress ? (
+                      <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[11px] text-slate-700">
+                        MAC: {eq.macAddress}
+                      </span>
                     ) : null}
                     <Link
                       href={`/sites/${eq.siteId}`}
@@ -452,6 +487,55 @@ export function EquipmentClient({
               {error}
             </p>
           ) : null}
+          <label
+            htmlFor="geq-addressable"
+            className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 cursor-pointer"
+          >
+            <input
+              id="geq-addressable"
+              type="checkbox"
+              checked={addressable}
+              onChange={(e) => setAddressable(e.target.checked)}
+              className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+            />
+            Addressable device (has IP &amp; MAC address)
+          </label>
+
+          {addressable ? (
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label
+                  htmlFor="geq-ip"
+                  className="block text-xs font-medium text-slate-700 mb-1"
+                >
+                  IP Address (optional)
+                </label>
+                <input
+                  id="geq-ip"
+                  value={ipAddress}
+                  onChange={(e) => setIpAddress(e.target.value)}
+                  placeholder="e.g. 192.168.1.10"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="geq-mac"
+                  className="block text-xs font-medium text-slate-700 mb-1"
+                >
+                  MAC Address (optional)
+                </label>
+                <input
+                  id="geq-mac"
+                  value={macAddress}
+                  onChange={(e) => setMacAddress(e.target.value)}
+                  placeholder="e.g. AA:BB:CC:DD:EE:FF"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm"
+                />
+              </div>
+            </div>
+          ) : null}
+
           {!editing ? (
             <div>
               <label
@@ -567,6 +651,55 @@ export function EquipmentClient({
               />
             </div>
           </div>
+
+          <label
+            htmlFor="geq-addressable"
+            className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 cursor-pointer"
+          >
+            <input
+              id="geq-addressable"
+              type="checkbox"
+              checked={addressable}
+              onChange={(e) => setAddressable(e.target.checked)}
+              className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+            />
+            Addressable device (has IP &amp; MAC address)
+          </label>
+
+          {addressable ? (
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label
+                  htmlFor="geq-ip"
+                  className="block text-xs font-medium text-slate-700 mb-1"
+                >
+                  IP Address (optional)
+                </label>
+                <input
+                  id="geq-ip"
+                  value={ipAddress}
+                  onChange={(e) => setIpAddress(e.target.value)}
+                  placeholder="e.g. 192.168.1.10"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="geq-mac"
+                  className="block text-xs font-medium text-slate-700 mb-1"
+                >
+                  MAC Address (optional)
+                </label>
+                <input
+                  id="geq-mac"
+                  value={macAddress}
+                  onChange={(e) => setMacAddress(e.target.value)}
+                  placeholder="e.g. AA:BB:CC:DD:EE:FF"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm"
+                />
+              </div>
+            </div>
+          ) : null}
 
           {!editing ? (
             <PortBuilder groups={portGroups} onChange={setPortGroups} />

@@ -21,6 +21,9 @@ const createEquipmentSchema = z.object({
   name: z.string().trim().min(1).max(128),
   type: z.enum(equipmentTypes).default("other"),
   model: z.string().trim().max(128).optional().nullable(),
+  addressable: z.boolean().default(false),
+  ipAddress: z.string().trim().max(64).optional().nullable(),
+  macAddress: z.string().trim().max(32).optional().nullable(),
   notes: z.string().trim().max(2000).optional().nullable(),
   ports: z
     .array(
@@ -76,6 +79,9 @@ export async function POST(req: NextRequest) {
       name: body.name,
       type: body.type,
       model: body.model || null,
+      addressable: body.addressable,
+      ipAddress: body.addressable ? body.ipAddress || null : null,
+      macAddress: body.addressable ? body.macAddress || null : null,
       notes: body.notes || null,
     });
     const eqId = res.insertId;

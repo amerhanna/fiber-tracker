@@ -12,6 +12,7 @@ const templateSchema = z.object({
   name: z.string().trim().min(1).max(128),
   type: z.enum(equipmentTypes).default("other"),
   model: z.string().trim().max(128).optional().nullable(),
+  addressable: z.boolean().default(false),
   notes: z.string().trim().max(2000).optional().nullable(),
   defaultPorts: z
     .array(
@@ -47,6 +48,7 @@ export async function POST(req: NextRequest) {
       name: body.name,
       type: body.type,
       model: body.model || null,
+      addressable: body.addressable,
       notes: body.notes || null,
       defaultPorts: body.defaultPorts,
     });

@@ -220,6 +220,7 @@ async function main() {
         \`name\` varchar(128) NOT NULL,
         \`type\` enum('switch','media_converter','router','olt','ont','splitter','patch_panel','consumer_device','other') NOT NULL DEFAULT 'other',
         \`model\` varchar(128) NULL,
+        \`addressable\` tinyint(1) NOT NULL DEFAULT 0,
         \`default_ports\` json NOT NULL,
         \`notes\` text NULL,
         \`created_at\` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -299,6 +300,49 @@ async function main() {
     const [portColorCols] = await conn.query<mysql.RowDataPacket[]>("SHOW COLUMNS FROM `equipment_ports` LIKE 'color_hex'");
     if (portColorCols.length === 0) {
       await conn.query("ALTER TABLE `equipment_ports` ADD COLUMN `color_hex` varchar(16) NULL AFTER `port_type`");
+    }
+
+    // 5c. Add addressable to equipment_templates and addressable, ip_address, mac_address to equipment
+    const [tplAddrCols] = await conn.query<mysql.RowDataPacket[]>(
+      "SHOW COLUMNS FROM `equipment_templates` LIKE 'addressable'"
+    );
+    if (tplAddrCols.length === 0) {
+      await conn.query(
+        "ALTER TABLE `equipment_templates` ADD COLUMN `addressable` tinyint(1) NOT NULL DEFAULT 0 AFTER `model`"
+      );
+      await conn.query(
+        "UPDATE `equipment_templates` SET `addressable` = 1 WHERE `type` IN ('switch', 'router', 'olt', 'ont', 'consumer_device')"
+      );
+    }
+
+    const [eqAddrCols] = await conn.query<mysql.RowDataPacket[]>(
+      "SHOW COLUMNS FROM `equipment` LIKE 'addressable'"
+    );
+    if (eqAddrCols.length === 0) {
+      await conn.query(
+        "ALTER TABLE `equipment` ADD COLUMN `addressable` tinyint(1) NOT NULL DEFAULT 0 AFTER `model`"
+      );
+      await conn.query(
+        "UPDATE `equipment` SET `addressable` = 1 WHERE `type` IN ('switch', 'router', 'olt', 'ont', 'consumer_device')"
+      );
+    }
+
+    const [eqIpCols] = await conn.query<mysql.RowDataPacket[]>(
+      "SHOW COLUMNS FROM `equipment` LIKE 'ip_address'"
+    );
+    if (eqIpCols.length === 0) {
+      await conn.query(
+        "ALTER TABLE `equipment` ADD COLUMN `ip_address` varchar(64) NULL AFTER `addressable`"
+      );
+    }
+
+    const [eqMacCols] = await conn.query<mysql.RowDataPacket[]>(
+      "SHOW COLUMNS FROM `equipment` LIKE 'mac_address'"
+    );
+    if (eqMacCols.length === 0) {
+      await conn.query(
+        "ALTER TABLE `equipment` ADD COLUMN `mac_address` varchar(32) NULL AFTER `ip_address`"
+      );
     }
 
     // 6. Remove stray fiber strands from non-fiber cables
