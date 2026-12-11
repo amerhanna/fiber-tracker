@@ -41,13 +41,6 @@ export async function PATCH(
   if (!id) return jsonError("Invalid equipment id", 400);
 
   try {
-    const [existing] = await db
-      .select()
-      .from(equipment)
-      .where(eq(equipment.id, id))
-      .limit(1);
-    if (!existing) return jsonError("Equipment not found", 404);
-
     const body = updateEquipmentSchema.parse(await req.json());
 
     if (scenarioId !== null) {
@@ -86,10 +79,7 @@ export async function PATCH(
         id,
         "add_equipment",
         (prev) => {
-          const nextAddr =
-            body.addressable !== undefined
-              ? body.addressable
-              : Boolean(prev.addressable);
+          const nextAddr = Boolean(prev.addressable);
           return {
             ...prev,
             ...(body.name !== undefined ? { name: body.name } : {}),
@@ -117,6 +107,13 @@ export async function PATCH(
     }
 
     if (body.siteId && body.siteId < 0) return jsonError("Invalid site id", 400);
+
+    const [existing] = await db
+      .select()
+      .from(equipment)
+      .where(eq(equipment.id, id))
+      .limit(1);
+    if (!existing) return jsonError("Equipment not found", 404);
 
     const updates: Partial<typeof equipment.$inferInsert> = {};
     if (body.name !== undefined) updates.name = body.name;
