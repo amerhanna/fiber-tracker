@@ -14,7 +14,6 @@ const updateEquipmentSchema = z.object({
   name: z.string().trim().min(1).max(128).optional(),
   type: z.enum(equipmentTypes).optional(),
   model: z.string().trim().max(128).optional().nullable(),
-  addressable: z.boolean().optional(),
   ipAddress: z.string().trim().max(64).optional().nullable(),
   macAddress: z.string().trim().max(32).optional().nullable(),
   notes: z.string().trim().max(2000).optional().nullable(),
@@ -32,23 +31,21 @@ export async function PATCH(
   if (!id) return jsonError("Invalid equipment id", 400);
 
   try {
+    const [existing] = await db
+      .select()
+      .from(equipment)
+      .where(eq(equipment.id, id))
+      .limit(1);
+    if (!existing) return jsonError("Equipment not found", 404);
+
     const body = updateEquipmentSchema.parse(await req.json());
     const updates: Partial<typeof equipment.$inferInsert> = {};
     if (body.name !== undefined) updates.name = body.name;
     if (body.type !== undefined) updates.type = body.type;
     if (body.model !== undefined) updates.model = body.model || null;
-    if (body.addressable !== undefined) {
-      updates.addressable = body.addressable;
-      if (!body.addressable) {
-        updates.ipAddress = null;
-        updates.macAddress = null;
-      }
-    }
-    if (body.ipAddress !== undefined && body.addressable !== false) {
-      updates.ipAddress = body.ipAddress || null;
-    }
-    if (body.macAddress !== undefined && body.addressable !== false) {
-      updates.macAddress = body.macAddress || null;
+    if (existing.addressable) {
+      if (body.ipAddress !== undefined) updates.ipAddress = body.ipAddress || null;
+      if (body.macAddress !== undefined) updates.macAddress = body.macAddress || null;
     }
     if (body.notes !== undefined) updates.notes = body.notes || null;
     if (body.siteId !== undefined) updates.siteId = body.siteId;
@@ -62,7 +59,6 @@ export async function PATCH(
       .select()
       .from(equipment)
       .where(eq(equipment.id, id));
-    if (!updated) return jsonError("Equipment not found", 404);
     return NextResponse.json({ equipment: updated });
   } catch (err) {
     return handleRouteError(err);

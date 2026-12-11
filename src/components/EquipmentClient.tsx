@@ -122,7 +122,12 @@ export function EquipmentClient({
   function applyTemplate(tplIdStr: string) {
     setSelectedTemplateId(tplIdStr);
     const tpl = templates.find((t) => String(t.id) === tplIdStr);
-    if (!tpl) return;
+    if (!tpl) {
+      setAddressable(false);
+      setIpAddress("");
+      setMacAddress("");
+      return;
+    }
     setType(tpl.type as (typeof equipmentTypes)[number]);
     setModel(tpl.model ?? "");
     setAddressable(tpl.addressable);
@@ -164,7 +169,6 @@ export function EquipmentClient({
             name,
             type,
             model: model || null,
-            addressable,
             ipAddress: addressable ? ipAddress || null : null,
             macAddress: addressable ? macAddress || null : null,
             notes: notes || null,
@@ -487,20 +491,6 @@ export function EquipmentClient({
               {error}
             </p>
           ) : null}
-          <label
-            htmlFor="geq-addressable"
-            className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 cursor-pointer"
-          >
-            <input
-              id="geq-addressable"
-              type="checkbox"
-              checked={addressable}
-              onChange={(e) => setAddressable(e.target.checked)}
-              className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
-            />
-            Addressable device (has IP &amp; MAC address)
-          </label>
-
           {addressable ? (
             <div className="grid grid-cols-2 gap-3">
               <div>
@@ -651,20 +641,6 @@ export function EquipmentClient({
               />
             </div>
           </div>
-
-          <label
-            htmlFor="geq-addressable"
-            className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 cursor-pointer"
-          >
-            <input
-              id="geq-addressable"
-              type="checkbox"
-              checked={addressable}
-              onChange={(e) => setAddressable(e.target.checked)}
-              className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
-            />
-            Addressable device (has IP &amp; MAC address)
-          </label>
 
           {addressable ? (
             <div className="grid grid-cols-2 gap-3">

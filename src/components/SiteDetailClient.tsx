@@ -214,7 +214,12 @@ export function SiteDetailClient({
   function applyEqTemplate(tplIdStr: string) {
     setSelectedTemplateId(tplIdStr);
     const tpl = detail.equipmentTemplates.find((t) => String(t.id) === tplIdStr);
-    if (!tpl) return;
+    if (!tpl) {
+      setEqAddressable(false);
+      setEqIpAddress("");
+      setEqMacAddress("");
+      return;
+    }
     setEqType(tpl.type as (typeof equipmentTypes)[number]);
     setEqModel(tpl.model ?? "");
     setEqAddressable(tpl.addressable);
@@ -526,7 +531,6 @@ export function SiteDetailClient({
             name: eqName,
             type: eqType,
             model: eqModel || null,
-            addressable: eqAddressable,
             ipAddress: eqAddressable ? eqIpAddress || null : null,
             macAddress: eqAddressable ? eqMacAddress || null : null,
             notes: eqNotes || null,
@@ -2617,20 +2621,6 @@ export function SiteDetailClient({
               {modalError}
             </p>
           ) : null}
-          <label
-            htmlFor="eq-addressable"
-            className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 cursor-pointer"
-          >
-            <input
-              id="eq-addressable"
-              type="checkbox"
-              checked={eqAddressable}
-              onChange={(e) => setEqAddressable(e.target.checked)}
-              className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
-            />
-            Addressable device (has IP &amp; MAC address)
-          </label>
-
           {eqAddressable ? (
             <div className="grid grid-cols-2 gap-3">
               <div>
@@ -2762,20 +2752,6 @@ export function SiteDetailClient({
               />
             </div>
           </div>
-
-          <label
-            htmlFor="eq-addressable"
-            className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 cursor-pointer"
-          >
-            <input
-              id="eq-addressable"
-              type="checkbox"
-              checked={eqAddressable}
-              onChange={(e) => setEqAddressable(e.target.checked)}
-              className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
-            />
-            Addressable device (has IP &amp; MAC address)
-          </label>
 
           {eqAddressable ? (
             <div className="grid grid-cols-2 gap-3">
