@@ -328,7 +328,58 @@ async function main() {
       await db.delete(cableStrands).where(inArray(cableStrands.cableId, ids));
     }
 
-    // 5. Seed starter device templates if missing
+    // 7. Create scenarios and scenario_changes tables if missing
+    await conn.query(`
+      CREATE TABLE IF NOT EXISTS \`scenarios\` (
+        \`id\` int NOT NULL AUTO_INCREMENT,
+        \`name\` varchar(128) NOT NULL,
+        \`description\` text NULL,
+        \`created_by_user_id\` int NULL,
+        \`created_at\` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        \`updated_at\` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        PRIMARY KEY (\`id\`),
+        UNIQUE KEY \`scenarios_name_idx\` (\`name\`),
+        CONSTRAINT \`scenarios_created_by_user_id_users_id_fk\` FOREIGN KEY (\`created_by_user_id\`) REFERENCES \`users\`(\`id\`) ON DELETE SET NULL ON UPDATE NO ACTION
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+
+    const [scUserCols] = await conn.query<mysql.RowDataPacket[]>(
+      "SHOW COLUMNS FROM `scenarios` LIKE 'created_by_user_id'"
+    );
+    if (scUserCols.length === 0) {
+      await conn.query("ALTER TABLE `scenarios` ADD COLUMN `created_by_user_id` int NULL AFTER `description`");
+      await conn.query(
+        "ALTER TABLE `scenarios` ADD CONSTRAINT `scenarios_created_by_user_id_users_id_fk` FOREIGN KEY (`created_by_user_id`) REFERENCES `users`(`id`) ON DELETE SET NULL ON UPDATE NO ACTION"
+      );
+    }
+
+    await conn.query(`
+      CREATE TABLE IF NOT EXISTS \`scenario_changes\` (
+        \`id\` int NOT NULL AUTO_INCREMENT,
+        \`scenario_id\` int NOT NULL,
+        \`op_type\` enum('add_site','add_equipment','add_port','add_cable','add_strand','add_splice_box','add_splice','add_connection','remove_site','remove_equipment','remove_port','remove_cable','remove_strand','remove_splice_box','remove_splice','remove_connection') NOT NULL,
+        \`target_id\` int NULL,
+        \`payload\` json NULL,
+        \`created_by_user_id\` int NULL,
+        \`created_at\` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (\`id\`),
+        KEY \`scenario_changes_scenario_idx\` (\`scenario_id\`),
+        CONSTRAINT \`scenario_changes_scenario_id_scenarios_id_fk\` FOREIGN KEY (\`scenario_id\`) REFERENCES \`scenarios\`(\`id\`) ON DELETE CASCADE ON UPDATE NO ACTION,
+        CONSTRAINT \`scenario_changes_created_by_user_id_users_id_fk\` FOREIGN KEY (\`created_by_user_id\`) REFERENCES \`users\`(\`id\`) ON DELETE SET NULL ON UPDATE NO ACTION
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+
+    const [chUserCols] = await conn.query<mysql.RowDataPacket[]>(
+      "SHOW COLUMNS FROM `scenario_changes` LIKE 'created_by_user_id'"
+    );
+    if (chUserCols.length === 0) {
+      await conn.query("ALTER TABLE `scenario_changes` ADD COLUMN `created_by_user_id` int NULL AFTER `payload`");
+      await conn.query(
+        "ALTER TABLE `scenario_changes` ADD CONSTRAINT `scenario_changes_created_by_user_id_users_id_fk` FOREIGN KEY (`created_by_user_id`) REFERENCES `users`(`id`) ON DELETE SET NULL ON UPDATE NO ACTION"
+      );
+    }
+
+    // 8. Seed starter device templates if missing
     await ensureDefaultTemplates();
 
     console.log("Non-destructive schema migration & template seeding completed.");
