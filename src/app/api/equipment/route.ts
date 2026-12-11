@@ -9,15 +9,20 @@ import {
   portTypes,
   sites,
 } from "@/db/schema";
+import { getActiveScenarioId } from "@/lib/active-scenario";
 import {
   handleRouteError,
   jsonError,
   requireApiSession,
+  requireCurrentUser,
 } from "@/lib/api-helpers";
+import { insertScenarioChange, loadProjectedContext } from "@/lib/scenario-db";
 import { loadEquipmentInventory } from "@/lib/topology-db";
 
+const nonZeroInt = z.number().int().refine((n) => n !== 0);
+
 const createEquipmentSchema = z.object({
-  siteId: z.number().int().positive(),
+  siteId: nonZeroInt,
   name: z.string().trim().min(1).max(128),
   type: z.enum(equipmentTypes).default("other"),
   model: z.string().trim().max(128).optional().nullable(),
@@ -46,26 +51,174 @@ const createEquipmentSchema = z.object({
     .optional(),
 });
 
+function buildPortDefs(body: z.infer<typeof createEquipmentSchema>):
+  | {
+      ports: Array<{
+        name: string;
+        portType: (typeof portTypes)[number];
+        colorHex: string | null;
+        sortOrder: number;
+        notes: string | null;
+      }>;
+    }
+  | { error: string } {
+  const portRows: Array<{
+    name: string;
+    portType: (typeof portTypes)[number];
+    colorHex: string | null;
+    sortOrder: number;
+    notes: string | null;
+  }> = [];
+  if (body.ports && body.ports.length > 0) {
+    body.ports.forEach((p, idx) => {
+      portRows.push({
+        name: p.name,
+        portType: p.portType,
+        colorHex: p.colorHex || null,
+        sortOrder: idx + 1,
+        notes: p.notes || null,
+      });
+    });
+  } else if (body.bulkPorts) {
+    const { prefix, start, end, portType, colorHex } = body.bulkPorts;
+    if (end < start || end - start > 128) {
+      return { error: "Bulk port range must be between 0 and 128 ports." };
+    }
+    for (let n = start; n <= end; n++) {
+      portRows.push({
+        name: `${prefix}${n}`,
+        portType,
+        colorHex: colorHex || null,
+        sortOrder: n - start + 1,
+        notes: null,
+      });
+    }
+  }
+  return { ports: portRows };
+}
+
 export async function GET(req: NextRequest) {
   const auth = await requireApiSession();
   if ("error" in auth) return auth.error;
 
+  const scenarioId = await getActiveScenarioId(req);
   const siteIdParam = req.nextUrl.searchParams.get("siteId");
   const filterSiteId =
-    siteIdParam && Number.isInteger(Number(siteIdParam))
+    siteIdParam &&
+    Number.isInteger(Number(siteIdParam)) &&
+    Number(siteIdParam) !== 0
       ? Number(siteIdParam)
       : undefined;
 
-  const equipmentList = await loadEquipmentInventory(filterSiteId);
+  const equipmentList = await loadEquipmentInventory(filterSiteId, scenarioId);
   return NextResponse.json({ equipment: equipmentList });
 }
 
 export async function POST(req: NextRequest) {
-  const auth = await requireApiSession();
-  if ("error" in auth) return auth.error;
+  const current = await requireCurrentUser();
+  if ("error" in current) return current.error;
 
   try {
+    const scenarioId = await getActiveScenarioId(req);
     const body = createEquipmentSchema.parse(await req.json());
+    const portBuilt = buildPortDefs(body);
+    if ("error" in portBuilt) return jsonError(portBuilt.error, 400);
+
+    if (scenarioId !== null) {
+      const { projected } = await loadProjectedContext(scenarioId);
+      const site = projected.sites.find((s) => s.id === body.siteId);
+      if (!site) return jsonError("Site not found", 404);
+
+      if (
+        projected.equipment.some(
+          (e) =>
+            e.siteId === body.siteId &&
+            e.name.toLowerCase() === body.name.toLowerCase()
+        )
+      ) {
+        return jsonError(
+          `Equipment named "${body.name}" already exists at this site.`,
+          409
+        );
+      }
+
+      const seenPortNames = new Set<string>();
+      for (const p of portBuilt.ports) {
+        const key = p.name.toLowerCase();
+        if (seenPortNames.has(key)) {
+          return jsonError(`Duplicate port name "${p.name}".`, 409);
+        }
+        seenPortNames.add(key);
+      }
+
+      const created = await db.transaction(async (tx) => {
+        const { virtualId: eqId } = await insertScenarioChange(
+          {
+            scenarioId,
+            opType: "add_equipment",
+            payload: {
+              siteId: body.siteId,
+              name: body.name,
+              type: body.type,
+              model: body.model || null,
+              addressable: body.addressable,
+              ipAddress: body.addressable ? body.ipAddress || null : null,
+              macAddress: body.addressable ? body.macAddress || null : null,
+              notes: body.notes || null,
+            },
+            userId: current.user.id,
+          },
+          tx
+        );
+
+        const createdPorts = [];
+        for (const p of portBuilt.ports) {
+          const { virtualId: portId } = await insertScenarioChange(
+            {
+              scenarioId,
+              opType: "add_port",
+              payload: {
+                equipmentId: eqId,
+                name: p.name,
+                portType: p.portType,
+                colorHex: p.colorHex,
+                sortOrder: p.sortOrder,
+                notes: p.notes,
+              },
+              userId: current.user.id,
+            },
+            tx
+          );
+          createdPorts.push({
+            id: portId,
+            equipmentId: eqId,
+            name: p.name,
+            portType: p.portType,
+            colorHex: p.colorHex,
+            sortOrder: p.sortOrder,
+            notes: p.notes,
+          });
+        }
+
+        return {
+          id: eqId,
+          siteId: body.siteId,
+          name: body.name,
+          type: body.type,
+          model: body.model || null,
+          addressable: body.addressable,
+          ipAddress: body.addressable ? body.ipAddress || null : null,
+          macAddress: body.addressable ? body.macAddress || null : null,
+          notes: body.notes || null,
+          changeStatus: "added" as const,
+          ports: createdPorts,
+        };
+      });
+
+      return NextResponse.json({ equipment: created }, { status: 201 });
+    }
+
+    if (body.siteId < 0) return jsonError("Invalid site id", 400);
 
     const [site] = await db
       .select()
@@ -86,36 +239,17 @@ export async function POST(req: NextRequest) {
     });
     const eqId = res.insertId;
 
-    const portRows: Array<typeof equipmentPorts.$inferInsert> = [];
-    if (body.ports && body.ports.length > 0) {
-      body.ports.forEach((p, idx) => {
-        portRows.push({
+    if (portBuilt.ports.length > 0) {
+      await db.insert(equipmentPorts).values(
+        portBuilt.ports.map((p) => ({
           equipmentId: eqId,
           name: p.name,
           portType: p.portType,
-          colorHex: p.colorHex || null,
-          sortOrder: idx + 1,
-          notes: p.notes || null,
-        });
-      });
-    } else if (body.bulkPorts) {
-      const { prefix, start, end, portType, colorHex } = body.bulkPorts;
-      if (end < start || end - start > 128) {
-        return jsonError("Bulk port range must be between 0 and 128 ports.", 400);
-      }
-      for (let n = start; n <= end; n++) {
-        portRows.push({
-          equipmentId: eqId,
-          name: `${prefix}${n}`,
-          portType,
-          colorHex: colorHex || null,
-          sortOrder: n - start + 1,
-        });
-      }
-    }
-
-    if (portRows.length > 0) {
-      await db.insert(equipmentPorts).values(portRows);
+          colorHex: p.colorHex,
+          sortOrder: p.sortOrder,
+          notes: p.notes,
+        }))
+      );
     }
 
     const [created] = await db

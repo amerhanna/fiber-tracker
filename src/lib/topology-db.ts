@@ -1,17 +1,20 @@
-import { asc, eq, inArray, or } from "drizzle-orm";
+import { asc } from "drizzle-orm";
 import { db } from "@/db";
+import { equipmentTemplates } from "@/db/schema";
 import {
-  cables,
-  cableStrands,
-  clusters,
-  connections,
-  equipment,
-  equipmentPorts,
-  equipmentTemplates,
-  sites,
-  spliceBoxes,
-  splices,
-} from "@/db/schema";
+  deleteSiteWithDependenciesInTx,
+  loadProjectedContext,
+} from "./scenario-db";
+import {
+  buildTopologyGraphFromSnapshot,
+  buildValidationContextFromSnapshot,
+  LiveCableRow,
+  LiveConnectionRow,
+  LiveEquipmentRow,
+  LivePortRow,
+  LiveSiteRow,
+  LiveStrandRow,
+} from "./scenario-rules";
 import {
   buildPigtailPeerMap,
   CableRef,
@@ -22,232 +25,71 @@ import {
   TopologyGraph,
 } from "./topology-rules";
 
-export async function loadValidationContext(): Promise<{
+export async function loadValidationContext(
+  scenarioId: number | null = null
+): Promise<{
   strandsById: Map<number, StrandWithCable>;
   cablesById: Map<number, CableRef>;
   splices: ExistingSpliceRef[];
   connections: ExistingConnectionRef[];
   portsById: Map<number, { id: number; siteId: number; label: string }>;
 }> {
-  const [allCables, allStrands, allBoxes, allSplices, allConns, allEq, allPorts] =
-    await Promise.all([
-      db.select().from(cables),
-      db.select().from(cableStrands),
-      db.select().from(spliceBoxes),
-      db.select().from(splices),
-      db.select().from(connections),
-      db.select().from(equipment),
-      db.select().from(equipmentPorts),
-    ]);
-
-  const cableMap = new Map(allCables.map((c) => [c.id, c]));
-  const boxMap = new Map(allBoxes.map((b) => [b.id, b]));
-  const eqMap = new Map(allEq.map((e) => [e.id, e]));
-
-  const strandsById = new Map<number, StrandWithCable>();
-  const cablesById = new Map<number, CableRef>();
-  for (const c of allCables) {
-    cablesById.set(c.id, {
-      id: c.id,
-      name: c.name,
-      category: c.category,
-      siteAId: c.siteAId,
-      siteBId: c.siteBId,
-    });
-  }
-  for (const s of allStrands) {
-    const c = cableMap.get(s.cableId);
-    if (!c) continue;
-    strandsById.set(s.id, {
-      id: s.id,
-      cableId: c.id,
-      cableName: c.name,
-      cableCategory: c.category,
-      label: s.label,
-      colorHex: s.colorHex,
-      siteAId: c.siteAId,
-      siteBId: c.siteBId,
-    });
-  }
-
-  const spliceRefs: ExistingSpliceRef[] = [];
-  for (const sp of allSplices) {
-    const box = boxMap.get(sp.spliceBoxId);
-    if (!box) continue;
-    spliceRefs.push({
-      id: sp.id,
-      spliceBoxId: sp.spliceBoxId,
-      siteId: box.siteId,
-      strandAId: sp.strandAId,
-      strandBId: sp.strandBId,
-    });
-  }
-
-  const connRefs: ExistingConnectionRef[] = allConns.map((c) => ({
-    id: c.id,
-    siteId: c.siteId,
-    portAId: c.portAId,
-    kind: c.kind,
-    strandId: c.strandId,
-    cableId: c.cableId,
-    portBId: c.portBId,
-    externalText: c.externalText,
-  }));
-
-  const portsById = new Map<number, { id: number; siteId: number; label: string }>();
-  for (const p of allPorts) {
-    const eqRow = eqMap.get(p.equipmentId);
-    if (!eqRow) continue;
-    portsById.set(p.id, {
-      id: p.id,
-      siteId: eqRow.siteId,
-      label: `${eqRow.name} : ${p.name}`,
-    });
-  }
-
-  return {
-    strandsById,
-    cablesById,
-    splices: spliceRefs,
-    connections: connRefs,
-    portsById,
-  };
+  const { projected } = await loadProjectedContext(scenarioId);
+  return buildValidationContextFromSnapshot(projected);
 }
 
-export async function loadTopologyGraph(): Promise<TopologyGraph> {
-  const [
-    allSites,
-    allCables,
-    allStrands,
-    allBoxes,
-    allSplices,
-    allEq,
-    allPorts,
-    allConns,
-  ] = await Promise.all([
-    db.select().from(sites),
-    db.select().from(cables),
-    db.select().from(cableStrands),
-    db.select().from(spliceBoxes),
-    db.select().from(splices),
-    db.select().from(equipment),
-    db.select().from(equipmentPorts),
-    db.select().from(connections),
-  ]);
-
-  return {
-    sites: new Map(allSites.map((s) => [s.id, { id: s.id, name: s.name }])),
-    cables: new Map(
-      allCables.map((c) => [
-        c.id,
-        {
-          id: c.id,
-          name: c.name,
-          category: c.category,
-          siteAId: c.siteAId,
-          siteBId: c.siteBId,
-        },
-      ])
-    ),
-    strands: new Map(
-      allStrands.map((s) => [
-        s.id,
-        {
-          id: s.id,
-          cableId: s.cableId,
-          label: s.label,
-          colorHex: s.colorHex,
-        },
-      ])
-    ),
-    spliceBoxes: new Map(
-      allBoxes.map((b) => [b.id, { id: b.id, siteId: b.siteId, name: b.name }])
-    ),
-    splices: allSplices.map((sp) => ({
-      id: sp.id,
-      spliceBoxId: sp.spliceBoxId,
-      strandAId: sp.strandAId,
-      strandBId: sp.strandBId,
-      tray: sp.tray,
-    })),
-    equipment: new Map(
-      allEq.map((e) => [
-        e.id,
-        { id: e.id, siteId: e.siteId, name: e.name, type: e.type },
-      ])
-    ),
-    ports: new Map(
-      allPorts.map((p) => [
-        p.id,
-        {
-          id: p.id,
-          equipmentId: p.equipmentId,
-          name: p.name,
-          portType: p.portType,
-        },
-      ])
-    ),
-    connections: allConns.map((c) => ({
-      id: c.id,
-      siteId: c.siteId,
-      portAId: c.portAId,
-      kind: c.kind,
-      strandId: c.strandId,
-      cableId: c.cableId,
-      portBId: c.portBId,
-      externalText: c.externalText,
-      label: c.label,
-    })),
-  };
+export async function loadTopologyGraph(
+  scenarioId: number | null = null
+): Promise<TopologyGraph> {
+  const { projected } = await loadProjectedContext(scenarioId);
+  return buildTopologyGraphFromSnapshot(projected);
 }
 
-export async function loadNetworkOverview() {
-  const [
-    allClusters,
-    allSites,
-    allCables,
-    allStrands,
-    allBoxes,
-    allEq,
-    allConns,
-  ] = await Promise.all([
-    db.select().from(clusters).orderBy(asc(clusters.name)),
-    db.select().from(sites).orderBy(asc(sites.name)),
-    db.select().from(cables).orderBy(asc(cables.name)),
-    db.select().from(cableStrands),
-    db.select().from(spliceBoxes),
-    db.select().from(equipment),
-    db.select().from(connections),
-  ]);
+export async function loadNetworkOverview(scenarioId: number | null = null) {
+  const { projected, scenario } = await loadProjectedContext(scenarioId);
 
-  const clusterNameMap = new Map(allClusters.map((c) => [c.id, c.name]));
+  const clusterNameMap = new Map(projected.clusters.map((c) => [c.id, c.name]));
 
   const strandCountByCable = new Map<number, number>();
-  for (const s of allStrands) {
+  for (const s of projected.strands) {
     strandCountByCable.set(
       s.cableId,
       (strandCountByCable.get(s.cableId) ?? 0) + 1
     );
   }
 
-  const siteSummaries = allSites.map((site) => {
-    const siteCables = allCables.filter(
-      (c) => c.siteAId === site.id || c.siteBId === site.id
+  const removedStrandCountByCable = new Map<number, number>();
+  for (const s of projected.removedLiveRows.strands) {
+    removedStrandCountByCable.set(
+      s.cableId,
+      (removedStrandCountByCable.get(s.cableId) ?? 0) + 1
     );
-    const interSiteCables = siteCables.filter((c) => !isIntraSiteCable(c));
-    return {
-      ...site,
-      clusterName: clusterNameMap.get(site.clusterId) ?? "Unassigned",
-      cableCount: interSiteCables.length,
-      pigtailCount: siteCables.length - interSiteCables.length,
-      spliceBoxCount: allBoxes.filter((b) => b.siteId === site.id).length,
-      equipmentCount: allEq.filter((e) => e.siteId === site.id).length,
-      connectionCount: allConns.filter((c) => c.siteId === site.id).length,
-    };
-  });
+  }
+
+  const siteSummaries = projected.sites
+    .slice()
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .map((site) => {
+      const siteCables = projected.cables.filter(
+        (c) => c.siteAId === site.id || c.siteBId === site.id
+      );
+      const interSiteCables = siteCables.filter((c) => !isIntraSiteCable(c));
+      return {
+        ...site,
+        clusterName: clusterNameMap.get(site.clusterId) ?? "Unassigned",
+        cableCount: interSiteCables.length,
+        pigtailCount: siteCables.length - interSiteCables.length,
+        spliceBoxCount: projected.spliceBoxes.filter((b) => b.siteId === site.id).length,
+        equipmentCount: projected.equipment.filter((e) => e.siteId === site.id).length,
+        connectionCount: projected.connections.filter((c) => c.siteId === site.id).length,
+        changeStatus: projected.addedIds.sites.has(site.id)
+          ? ("added" as const)
+          : undefined,
+      };
+    });
 
   const siteCountByCluster = new Map<number, number>();
-  for (const s of allSites) {
+  for (const s of projected.sites) {
     siteCountByCluster.set(
       s.clusterId,
       (siteCountByCluster.get(s.clusterId) ?? 0) + 1
@@ -255,14 +97,32 @@ export async function loadNetworkOverview() {
   }
 
   return {
-    clusters: allClusters.map((c) => ({
+    activeScenario: scenario
+      ? { id: scenario.id, name: scenario.name, description: scenario.description }
+      : null,
+    clusters: projected.clusters.map((c) => ({
       ...c,
       siteCount: siteCountByCluster.get(c.id) ?? 0,
     })),
     sites: siteSummaries,
-    cables: allCables.map((c) => ({
+    cables: projected.cables
+      .slice()
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map((c) => ({
+        ...c,
+        strandCount: strandCountByCable.get(c.id) ?? 0,
+        isIntraSite: isIntraSiteCable(c),
+        changeStatus: projected.addedIds.cables.has(c.id)
+          ? ("added" as const)
+          : undefined,
+      })),
+    removedSites: projected.removedLiveRows.sites.map((s) => ({
+      ...s,
+      clusterName: clusterNameMap.get(s.clusterId) ?? "Unassigned",
+    })),
+    removedCables: projected.removedLiveRows.cables.map((c) => ({
       ...c,
-      strandCount: strandCountByCable.get(c.id) ?? 0,
+      strandCount: removedStrandCountByCable.get(c.id) ?? 0,
       isIntraSite: isIntraSiteCable(c),
     })),
   };
@@ -273,6 +133,7 @@ export interface PortConnectionDetail {
   kind: "strand" | "cable" | "port" | "external";
   label: string | null;
   summary: string;
+  changeStatus?: "added";
   strand?: {
     id: number;
     label: string;
@@ -301,23 +162,14 @@ export interface PortConnectionDetail {
 function buildPortConnectionDetail(params: {
   portId: number;
   siteId: number;
-  allConns: Array<{
-    id: number;
-    siteId: number;
-    portAId: number;
-    kind: "strand" | "cable" | "port" | "external";
-    strandId: number | null;
-    cableId: number | null;
-    portBId: number | null;
-    externalText: string | null;
-    label: string | null;
-  }>;
-  strandMap: Map<number, typeof cableStrands.$inferSelect>;
-  cableMap: Map<number, typeof cables.$inferSelect>;
-  siteMap: Map<number, typeof sites.$inferSelect>;
-  eqMap: Map<number, typeof equipment.$inferSelect>;
-  portMap: Map<number, typeof equipmentPorts.$inferSelect>;
+  allConns: LiveConnectionRow[];
+  strandMap: Map<number, LiveStrandRow>;
+  cableMap: Map<number, LiveCableRow>;
+  siteMap: Map<number, LiveSiteRow>;
+  eqMap: Map<number, LiveEquipmentRow>;
+  portMap: Map<number, LivePortRow>;
   pigtailPeerMap: Map<number, { label: string; colorHex: string }>;
+  addedConnIds: Set<number>;
 }): PortConnectionDetail | null {
   const {
     portId,
@@ -329,12 +181,15 @@ function buildPortConnectionDetail(params: {
     eqMap,
     portMap,
     pigtailPeerMap,
+    addedConnIds,
   } = params;
 
   const conn = allConns.find(
     (c) => c.portAId === portId || (c.kind === "port" && c.portBId === portId)
   );
   if (!conn) return null;
+
+  const changeStatus = addedConnIds.has(conn.id) ? ("added" as const) : undefined;
 
   if (conn.kind === "strand" && conn.strandId) {
     const s = strandMap.get(conn.strandId);
@@ -345,6 +200,7 @@ function buildPortConnectionDetail(params: {
       id: conn.id,
       kind: "strand",
       label: conn.label,
+      changeStatus,
       summary: peer
         ? `${c?.name ?? "pigtail"} (${peer.label})`
         : c
@@ -386,6 +242,7 @@ function buildPortConnectionDetail(params: {
       id: conn.id,
       kind: "cable",
       label: conn.label,
+      changeStatus,
       summary: c
         ? farPortSummary
           ? `${c.name} (${farPortSummary})`
@@ -413,6 +270,7 @@ function buildPortConnectionDetail(params: {
       id: conn.id,
       kind: "port",
       label: conn.label,
+      changeStatus,
       summary: `${peerEq?.name ?? "?"} : ${peerPort?.name ?? "?"}`,
       peerPort: peerPort
         ? {
@@ -430,6 +288,7 @@ function buildPortConnectionDetail(params: {
       id: conn.id,
       kind: "external",
       label: conn.label,
+      changeStatus,
       summary: conn.externalText ?? "External device",
       externalText: conn.externalText ?? "",
     };
@@ -438,67 +297,46 @@ function buildPortConnectionDetail(params: {
   return null;
 }
 
-export async function loadSiteDetail(siteId: number) {
-  const [siteRow] = await db
-    .select()
-    .from(sites)
-    .where(eq(sites.id, siteId))
-    .limit(1);
-  if (!siteRow) return null;
-
-  const [
-    allClusters,
-    allSites,
-    siteCables,
-    allStrands,
-    siteBoxes,
-    allSplices,
-    allEq,
-    allPorts,
-    allConns,
-    allTemplates,
-  ] = await Promise.all([
-    db.select().from(clusters),
-    db.select().from(sites).orderBy(asc(sites.name)),
-    db
-      .select()
-      .from(cables)
-      .where(or(eq(cables.siteAId, siteId), eq(cables.siteBId, siteId)))
-      .orderBy(asc(cables.name)),
-    db.select().from(cableStrands).orderBy(asc(cableStrands.sortOrder), asc(cableStrands.id)),
-    db
-      .select()
-      .from(spliceBoxes)
-      .where(eq(spliceBoxes.siteId, siteId))
-      .orderBy(asc(spliceBoxes.name)),
-    db.select().from(splices).orderBy(asc(splices.id)),
-    db.select().from(equipment).orderBy(asc(equipment.name)),
-    db
-      .select()
-      .from(equipmentPorts)
-      .orderBy(asc(equipmentPorts.sortOrder), asc(equipmentPorts.id)),
-    db.select().from(connections).orderBy(asc(connections.id)),
+export async function loadSiteDetail(
+  siteId: number,
+  scenarioId: number | null = null
+) {
+  const [{ projected, scenario }, allTemplates] = await Promise.all([
+    loadProjectedContext(scenarioId),
     db.select().from(equipmentTemplates).orderBy(asc(equipmentTemplates.name)),
   ]);
 
-  const clusterNameMap = new Map(allClusters.map((c) => [c.id, c.name]));
-  const siteMap = new Map(allSites.map((s) => [s.id, s]));
-  const cableMap = new Map(siteCables.map((c) => [c.id, c]));
-  const strandMap = new Map(allStrands.map((s) => [s.id, s]));
+  const siteRow = projected.sites.find((s) => s.id === siteId);
+  if (!siteRow) return null;
+
+  const clusterNameMap = new Map(projected.clusters.map((c) => [c.id, c.name]));
+  const siteMap = new Map(projected.sites.map((s) => [s.id, s]));
+  const siteCables = projected.cables
+    .filter((c) => c.siteAId === siteId || c.siteBId === siteId)
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const cableMap = new Map(projected.cables.map((c) => [c.id, c]));
+  const strandMap = new Map(projected.strands.map((s) => [s.id, s]));
+  const siteBoxes = projected.spliceBoxes
+    .filter((b) => b.siteId === siteId)
+    .sort((a, b) => a.name.localeCompare(b.name));
   const boxMap = new Map(siteBoxes.map((b) => [b.id, b]));
-  const siteEq = allEq.filter((e) => e.siteId === siteId);
-  const eqMap = new Map(allEq.map((e) => [e.id, e]));
-  const portMap = new Map(allPorts.map((p) => [p.id, p]));
+  const siteEq = projected.equipment
+    .filter((e) => e.siteId === siteId)
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const eqMap = new Map(projected.equipment.map((e) => [e.id, e]));
+  const portMap = new Map(projected.ports.map((p) => [p.id, p]));
 
-  // All splices that occur at THIS site
-  const siteSplices = allSplices.filter((sp) => boxMap.has(sp.spliceBoxId));
-  // All connections at THIS site
-  const siteConns = allConns.filter((c) => c.siteId === siteId);
+  const siteSplices = projected.splices.filter((sp) =>
+    boxMap.has(sp.spliceBoxId)
+  );
+  const siteConns = projected.connections.filter((c) => c.siteId === siteId);
 
-  // Map pigtail strandId -> spliced fiber peer label & color
-  const pigtailPeerMap = buildPigtailPeerMap(siteSplices, strandMap, cableMap);
+  const pigtailPeerMap = buildPigtailPeerMap(
+    siteSplices,
+    strandMap,
+    cableMap
+  );
 
-  // Need cable info for all cables referenced by strands in splices (all belong to siteCables)
   const describeStrandHere = (strandId: number) => {
     const terminations: Array<{
       kind: "splice" | "port";
@@ -511,7 +349,9 @@ export async function loadSiteDetail(siteId: number) {
         const box = boxMap.get(sp.spliceBoxId)!;
         const otherId = sp.strandAId === strandId ? sp.strandBId : sp.strandAId;
         const otherStrand = strandMap.get(otherId);
-        const otherCable = otherStrand ? cableMap.get(otherStrand.cableId) : null;
+        const otherCable = otherStrand
+          ? cableMap.get(otherStrand.cableId)
+          : null;
         terminations.push({
           kind: "splice",
           label: `${box.name}: ${otherCable?.name ?? "?"}-${otherStrand?.label ?? "?"}`,
@@ -556,18 +396,23 @@ export async function loadSiteDetail(siteId: number) {
 
     const strands =
       c.category === "fiber" || c.category === "pigtail"
-        ? allStrands
+        ? projected.strands
             .filter((s) => s.cableId === c.id)
+            .sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id)
             .map((s) => {
               const terminationsHere = describeStrandHere(s.id);
               const maxHere = intra ? 2 : 1;
-              const peer = c.category === "pigtail" ? pigtailPeerMap.get(s.id) : undefined;
+              const peer =
+                c.category === "pigtail" ? pigtailPeerMap.get(s.id) : undefined;
               return {
                 ...s,
                 splicedToLabel: peer?.label ?? null,
                 splicedToColorHex: peer?.colorHex ?? null,
                 terminationsHere,
                 availableHere: terminationsHere.length < maxHere,
+                changeStatus: projected.addedIds.strands.has(s.id)
+                  ? ("added" as const)
+                  : undefined,
               };
             })
         : [];
@@ -583,6 +428,9 @@ export async function loadSiteDetail(siteId: number) {
       strands,
       cableTerminationsHere,
       availableAsCableHere: cableTerminationsHere.length < maxCableHere,
+      changeStatus: projected.addedIds.cables.has(c.id)
+        ? ("added" as const)
+        : undefined,
     };
   });
 
@@ -604,6 +452,9 @@ export async function loadSiteDetail(siteId: number) {
         return {
           ...sp,
           colorMismatch: Boolean(colorMismatch),
+          changeStatus: projected.addedIds.splices.has(sp.id)
+            ? ("added" as const)
+            : undefined,
           strandA: sA
             ? {
                 id: sA.id,
@@ -646,96 +497,405 @@ export async function loadSiteDetail(siteId: number) {
     return {
       ...box,
       splices: boxSplices,
+      changeStatus: projected.addedIds.spliceBoxes.has(box.id)
+        ? ("added" as const)
+        : undefined,
     };
   });
 
   const equipmentDetailed = siteEq.map((eqRow) => {
-    const ports = allPorts
+    const ports = projected.ports
       .filter((p) => p.equipmentId === eqRow.id)
+      .sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id)
       .map((p) => ({
         ...p,
+        changeStatus: projected.addedIds.ports.has(p.id)
+          ? ("added" as const)
+          : undefined,
         connection: buildPortConnectionDetail({
           portId: p.id,
           siteId,
-          allConns,
+          allConns: projected.connections,
           strandMap,
           cableMap,
           siteMap,
           eqMap,
           portMap,
           pigtailPeerMap,
+          addedConnIds: projected.addedIds.connections,
         }),
       }));
 
     return {
       ...eqRow,
       ports,
+      changeStatus: projected.addedIds.equipment.has(eqRow.id)
+        ? ("added" as const)
+        : undefined,
     };
   });
 
+  // Collect direct planned removals relevant to this site so the user can see & undo them
+  const removedEqMap = new Map(
+    [...projected.equipment, ...projected.removedLiveRows.equipment].map((e) => [
+      e.id,
+      e,
+    ])
+  );
+  const removedPortMap = new Map(
+    [...projected.ports, ...projected.removedLiveRows.ports].map((p) => [
+      p.id,
+      p,
+    ])
+  );
+  const removedCableMap = new Map(
+    [...projected.cables, ...projected.removedLiveRows.cables].map((c) => [
+      c.id,
+      c,
+    ])
+  );
+  const removedBoxMap = new Map(
+    [...projected.spliceBoxes, ...projected.removedLiveRows.spliceBoxes].map(
+      (b) => [b.id, b]
+    )
+  );
+  const removedStrandMap = new Map(
+    [...projected.strands, ...projected.removedLiveRows.strands].map((s) => [
+      s.id,
+      s,
+    ])
+  );
+
+  const plannedRemovals: Array<{
+    changeId: number;
+    entityType: string;
+    label: string;
+    direct: boolean;
+  }> = [];
+
+  for (const c of projected.removedLiveRows.cables) {
+    if (c.direct && (c.siteAId === siteId || c.siteBId === siteId)) {
+      plannedRemovals.push({
+        changeId: c.changeId,
+        entityType: "Cable",
+        label: `${c.name} (${c.category})`,
+        direct: true,
+      });
+    }
+  }
+  for (const eq of projected.removedLiveRows.equipment) {
+    if (eq.direct && eq.siteId === siteId) {
+      plannedRemovals.push({
+        changeId: eq.changeId,
+        entityType: "Equipment",
+        label: `${eq.name} (${eq.type})`,
+        direct: true,
+      });
+    }
+  }
+  for (const port of projected.removedLiveRows.ports) {
+    if (!port.direct) continue;
+    const eq = removedEqMap.get(port.equipmentId);
+    if (eq?.siteId === siteId) {
+      plannedRemovals.push({
+        changeId: port.changeId,
+        entityType: "Port",
+        label: `${eq.name} : ${port.name}`,
+        direct: true,
+      });
+    }
+  }
+  for (const box of projected.removedLiveRows.spliceBoxes) {
+    if (box.direct && box.siteId === siteId) {
+      plannedRemovals.push({
+        changeId: box.changeId,
+        entityType: "Splice Box",
+        label: box.name,
+        direct: true,
+      });
+    }
+  }
+  for (const sp of projected.removedLiveRows.splices) {
+    if (!sp.direct) continue;
+    const box = removedBoxMap.get(sp.spliceBoxId);
+    if (box?.siteId === siteId) {
+      const sA = removedStrandMap.get(sp.strandAId);
+      const sB = removedStrandMap.get(sp.strandBId);
+      const cA = sA ? removedCableMap.get(sA.cableId) : null;
+      const cB = sB ? removedCableMap.get(sB.cableId) : null;
+      plannedRemovals.push({
+        changeId: sp.changeId,
+        entityType: "Splice",
+        label: `${box.name}: ${cA?.name ?? "?"}-${sA?.label ?? "?"} ↔ ${cB?.name ?? "?"}-${sB?.label ?? "?"}`,
+        direct: true,
+      });
+    }
+  }
+  for (const conn of projected.removedLiveRows.connections) {
+    if (conn.direct && conn.siteId === siteId) {
+      const port = removedPortMap.get(conn.portAId);
+      const eq = port ? removedEqMap.get(port.equipmentId) : null;
+      plannedRemovals.push({
+        changeId: conn.changeId,
+        entityType: "Connection",
+        label: `${eq?.name ?? "?"} : ${port?.name ?? "?"}`,
+        direct: true,
+      });
+    }
+  }
+
   return {
+    activeScenario: scenario
+      ? { id: scenario.id, name: scenario.name, description: scenario.description }
+      : null,
     site: {
       ...siteRow,
       clusterName: clusterNameMap.get(siteRow.clusterId) ?? "Unassigned",
+      changeStatus: projected.addedIds.sites.has(siteRow.id)
+        ? ("added" as const)
+        : undefined,
     },
-    allSites: allSites.map((s) => ({
-      id: s.id,
-      name: s.name,
-      clusterId: s.clusterId,
-    })),
+    allSites: projected.sites
+      .slice()
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map((s) => ({
+        id: s.id,
+        name: s.name,
+        clusterId: s.clusterId,
+      })),
     cables: cablesDetailed,
     spliceBoxes: spliceBoxesDetailed,
     equipment: equipmentDetailed,
     equipmentTemplates: allTemplates,
+    plannedRemovals,
   };
 }
 
-export async function loadEquipmentInventory(filterSiteId?: number) {
-  const [allSites, allEq, allPorts, allCables, allStrands, allSplices, allConns] =
-    await Promise.all([
-      db.select().from(sites).orderBy(asc(sites.name)),
-      db.select().from(equipment).orderBy(asc(equipment.name)),
-      db
-        .select()
-        .from(equipmentPorts)
-        .orderBy(asc(equipmentPorts.sortOrder), asc(equipmentPorts.id)),
-      db.select().from(cables),
-      db.select().from(cableStrands),
-      db.select().from(splices),
-      db.select().from(connections),
-    ]);
+export async function loadEquipmentInventory(
+  filterSiteId?: number,
+  scenarioId: number | null = null
+) {
+  const { projected } = await loadProjectedContext(scenarioId);
 
-  const siteMap = new Map(allSites.map((s) => [s.id, s]));
-  const cableMap = new Map(allCables.map((c) => [c.id, c]));
-  const strandMap = new Map(allStrands.map((s) => [s.id, s]));
-  const eqMap = new Map(allEq.map((e) => [e.id, e]));
-  const portMap = new Map(allPorts.map((p) => [p.id, p]));
-  const pigtailPeerMap = buildPigtailPeerMap(allSplices, strandMap, cableMap);
+  const siteMap = new Map(projected.sites.map((s) => [s.id, s]));
+  const cableMap = new Map(projected.cables.map((c) => [c.id, c]));
+  const strandMap = new Map(projected.strands.map((s) => [s.id, s]));
+  const eqMap = new Map(projected.equipment.map((e) => [e.id, e]));
+  const portMap = new Map(projected.ports.map((p) => [p.id, p]));
+  const pigtailPeerMap = buildPigtailPeerMap(
+    projected.splices,
+    strandMap,
+    cableMap
+  );
 
-  const filteredEq = filterSiteId
-    ? allEq.filter((e) => e.siteId === filterSiteId)
-    : allEq;
+  const filteredEq = (
+    filterSiteId
+      ? projected.equipment.filter((e) => e.siteId === filterSiteId)
+      : projected.equipment
+  )
+    .slice()
+    .sort((a, b) => a.name.localeCompare(b.name));
 
   return filteredEq.map((eqRow) => ({
     ...eqRow,
     siteName: siteMap.get(eqRow.siteId)?.name ?? "Unknown",
-    ports: allPorts
+    changeStatus: projected.addedIds.equipment.has(eqRow.id)
+      ? ("added" as const)
+      : undefined,
+    ports: projected.ports
       .filter((p) => p.equipmentId === eqRow.id)
+      .sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id)
       .map((p) => ({
         ...p,
+        changeStatus: projected.addedIds.ports.has(p.id)
+          ? ("added" as const)
+          : undefined,
         connection: buildPortConnectionDetail({
           portId: p.id,
           siteId: eqRow.siteId,
-          allConns,
+          allConns: projected.connections,
           strandMap,
           cableMap,
           siteMap,
           eqMap,
           portMap,
           pigtailPeerMap,
+          addedConnIds: projected.addedIds.connections,
         }),
       })),
   }));
+}
+
+export async function loadCablesList(scenarioId: number | null = null) {
+  const { projected, scenario } = await loadProjectedContext(scenarioId);
+
+  const clusterMap = new Map(projected.clusters.map((c) => [c.id, c.name]));
+  const siteMap = new Map(projected.sites.map((s) => [s.id, s.name]));
+  const cableMap = new Map(projected.cables.map((c) => [c.id, c]));
+  const strandMap = new Map(projected.strands.map((s) => [s.id, s]));
+  const pigtailPeerMap = buildPigtailPeerMap(
+    projected.splices,
+    strandMap,
+    cableMap
+  );
+
+  const rows = projected.cables
+    .slice()
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .map((c) => ({
+      ...c,
+      siteAName: siteMap.get(c.siteAId) ?? "?",
+      siteBName: c.siteBId ? siteMap.get(c.siteBId) ?? "?" : null,
+      changeStatus: projected.addedIds.cables.has(c.id)
+        ? ("added" as const)
+        : undefined,
+      strands:
+        c.category === "fiber" || c.category === "pigtail"
+          ? projected.strands
+              .filter((s) => s.cableId === c.id)
+              .sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id)
+              .map((s) => {
+                const peer =
+                  c.category === "pigtail" ? pigtailPeerMap.get(s.id) : undefined;
+                return {
+                  ...s,
+                  splicedToLabel: peer?.label ?? null,
+                  splicedToColorHex: peer?.colorHex ?? null,
+                };
+              })
+          : [],
+    }));
+
+  const sites = projected.sites
+    .slice()
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .map((s) => ({
+      id: s.id,
+      name: s.name,
+      clusterId: s.clusterId,
+      clusterName: clusterMap.get(s.clusterId) ?? "Unassigned",
+    }));
+
+  const removedCables = projected.removedLiveRows.cables
+    .filter((c) => c.direct)
+    .map((c) => ({
+      id: c.id,
+      changeId: c.changeId,
+      name: c.name,
+      category: c.category,
+      siteAName: siteMap.get(c.siteAId) ?? "?",
+      siteBName: c.siteBId ? siteMap.get(c.siteBId) ?? "?" : null,
+    }));
+
+  return {
+    activeScenario: scenario
+      ? { id: scenario.id, name: scenario.name }
+      : null,
+    cables: rows,
+    sites,
+    removedCables,
+  };
+}
+
+export async function loadSpliceBoxesList(
+  filterSiteId?: number,
+  scenarioId: number | null = null
+) {
+  const { projected, scenario } = await loadProjectedContext(scenarioId);
+
+  const siteMap = new Map(projected.sites.map((s) => [s.id, s.name]));
+  const strandMap = new Map(projected.strands.map((s) => [s.id, s]));
+  const cableMap = new Map(projected.cables.map((c) => [c.id, c]));
+  const pigtailPeerMap = buildPigtailPeerMap(
+    projected.splices,
+    strandMap,
+    cableMap
+  );
+
+  const boxes = (
+    filterSiteId
+      ? projected.spliceBoxes.filter((b) => b.siteId === filterSiteId)
+      : projected.spliceBoxes
+  )
+    .slice()
+    .sort((a, b) => a.name.localeCompare(b.name));
+
+  const spliceBoxes = boxes.map((b) => ({
+    ...b,
+    siteName: siteMap.get(b.siteId) ?? "?",
+    changeStatus: projected.addedIds.spliceBoxes.has(b.id)
+      ? ("added" as const)
+      : undefined,
+    splices: projected.splices
+      .filter((sp) => sp.spliceBoxId === b.id)
+      .sort((a, b) => a.id - b.id)
+      .map((sp) => {
+        const sA = strandMap.get(sp.strandAId);
+        const sB = strandMap.get(sp.strandBId);
+        const cA = sA ? cableMap.get(sA.cableId) : null;
+        const cB = sB ? cableMap.get(sB.cableId) : null;
+        return {
+          id: sp.id,
+          tray: sp.tray,
+          changeStatus: projected.addedIds.splices.has(sp.id)
+            ? ("added" as const)
+            : undefined,
+          strandA: sA
+            ? {
+                label: sA.label,
+                colorHex: sA.colorHex,
+                cableName: cA?.name ?? "?",
+                splicedToLabel:
+                  cA?.category === "pigtail"
+                    ? pigtailPeerMap.get(sA.id)?.label ?? null
+                    : null,
+                splicedToColorHex:
+                  cA?.category === "pigtail"
+                    ? pigtailPeerMap.get(sA.id)?.colorHex ?? null
+                    : null,
+              }
+            : null,
+          strandB: sB
+            ? {
+                label: sB.label,
+                colorHex: sB.colorHex,
+                cableName: cB?.name ?? "?",
+                splicedToLabel:
+                  cB?.category === "pigtail"
+                    ? pigtailPeerMap.get(sB.id)?.label ?? null
+                    : null,
+                splicedToColorHex:
+                  cB?.category === "pigtail"
+                    ? pigtailPeerMap.get(sB.id)?.colorHex ?? null
+                    : null,
+              }
+            : null,
+        };
+      }),
+  }));
+
+  const sites = projected.sites
+    .slice()
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .map((s) => ({ id: s.id, name: s.name }));
+
+  const removedBoxes = projected.removedLiveRows.spliceBoxes
+    .filter((b) => b.direct)
+    .map((b) => ({
+      id: b.id,
+      changeId: b.changeId,
+      name: b.name,
+      siteName: siteMap.get(b.siteId) ?? "?",
+    }));
+
+  return {
+    activeScenario: scenario
+      ? { id: scenario.id, name: scenario.name }
+      : null,
+    spliceBoxes,
+    sites,
+    removedBoxes,
+  };
 }
 
 /**
@@ -745,98 +905,5 @@ export async function loadEquipmentInventory(filterSiteId?: number) {
 export async function deleteSiteWithDependencies(
   siteId: number
 ): Promise<boolean> {
-  return db.transaction(async (tx) => {
-    const [existing] = await tx
-      .select({ id: sites.id })
-      .from(sites)
-      .where(eq(sites.id, siteId));
-    if (!existing) return false;
-
-    const siteCables = await tx
-      .select({ id: cables.id })
-      .from(cables)
-      .where(or(eq(cables.siteAId, siteId), eq(cables.siteBId, siteId)));
-    const cableIds = siteCables.map((c) => c.id);
-
-    const strandIds =
-      cableIds.length > 0
-        ? (
-            await tx
-              .select({ id: cableStrands.id })
-              .from(cableStrands)
-              .where(inArray(cableStrands.cableId, cableIds))
-          ).map((s) => s.id)
-        : [];
-
-    const boxIds = (
-      await tx
-        .select({ id: spliceBoxes.id })
-        .from(spliceBoxes)
-        .where(eq(spliceBoxes.siteId, siteId))
-    ).map((b) => b.id);
-
-    const eqIds = (
-      await tx
-        .select({ id: equipment.id })
-        .from(equipment)
-        .where(eq(equipment.siteId, siteId))
-    ).map((e) => e.id);
-
-    const portIds =
-      eqIds.length > 0
-        ? (
-            await tx
-              .select({ id: equipmentPorts.id })
-              .from(equipmentPorts)
-              .where(inArray(equipmentPorts.equipmentId, eqIds))
-          ).map((p) => p.id)
-        : [];
-
-    const connPredicates = [eq(connections.siteId, siteId)];
-    if (portIds.length > 0) {
-      connPredicates.push(
-        inArray(connections.portAId, portIds),
-        inArray(connections.portBId, portIds)
-      );
-    }
-    if (cableIds.length > 0) {
-      connPredicates.push(inArray(connections.cableId, cableIds));
-    }
-    if (strandIds.length > 0) {
-      connPredicates.push(inArray(connections.strandId, strandIds));
-    }
-    await tx.delete(connections).where(or(...connPredicates));
-
-    const splicePredicates = [];
-    if (boxIds.length > 0) {
-      splicePredicates.push(inArray(splices.spliceBoxId, boxIds));
-    }
-    if (strandIds.length > 0) {
-      splicePredicates.push(
-        inArray(splices.strandAId, strandIds),
-        inArray(splices.strandBId, strandIds)
-      );
-    }
-    if (splicePredicates.length > 0) {
-      await tx.delete(splices).where(or(...splicePredicates));
-    }
-
-    if (cableIds.length > 0) {
-      await tx.delete(cableStrands).where(inArray(cableStrands.cableId, cableIds));
-      await tx.delete(cables).where(inArray(cables.id, cableIds));
-    }
-
-    await tx.delete(spliceBoxes).where(eq(spliceBoxes.siteId, siteId));
-
-    if (eqIds.length > 0) {
-      await tx
-        .delete(equipmentPorts)
-        .where(inArray(equipmentPorts.equipmentId, eqIds));
-    }
-
-    await tx.delete(equipment).where(eq(equipment.siteId, siteId));
-    await tx.delete(sites).where(eq(sites.id, siteId));
-
-    return true;
-  });
+  return db.transaction((tx) => deleteSiteWithDependenciesInTx(tx, siteId));
 }

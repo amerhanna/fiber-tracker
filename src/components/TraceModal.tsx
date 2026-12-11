@@ -771,7 +771,14 @@ export function TraceModal({ target, onClose }: TraceModalProps) {
         : target.type === "strand"
         ? `strandId=${target.id}`
         : `cableId=${target.id}`;
-    fetch(`/api/trace?${param}`)
+    const scenarioParam =
+      typeof window !== "undefined"
+        ? new URLSearchParams(window.location.search).get("scenario")
+        : null;
+    const scenarioSuffix = scenarioParam
+      ? `&scenario=${encodeURIComponent(scenarioParam)}`
+      : "";
+    fetch(`/api/trace?${param}${scenarioSuffix}`)
       .then(async (res) => {
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || "Failed to trace path");

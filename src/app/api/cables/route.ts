@@ -2,20 +2,26 @@ import { NextRequest, NextResponse } from "next/server";
 import { asc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { cableCategories, cables, cableStrands, sites, splices } from "@/db/schema";
+import { cableCategories, cables, cableStrands, sites } from "@/db/schema";
+import { getActiveScenarioId } from "@/lib/active-scenario";
 import { guessFiberColorHex, TIA_598_COLORS } from "@/lib/colors";
-import { buildPigtailPeerMap, validateCableSameCluster } from "@/lib/topology-rules";
 import {
   handleRouteError,
   jsonError,
   requireApiSession,
+  requireCurrentUser,
 } from "@/lib/api-helpers";
+import { insertScenarioChange, loadProjectedContext } from "@/lib/scenario-db";
+import { loadCablesList } from "@/lib/topology-db";
+import { validateCableSameCluster } from "@/lib/topology-rules";
+
+const nonZeroInt = z.number().int().refine((n) => n !== 0);
 
 const createCableSchema = z.object({
   name: z.string().trim().min(1).max(128),
   category: z.enum(cableCategories).default("fiber"),
-  siteAId: z.number().int().positive(),
-  siteBId: z.number().int().positive().nullable().optional(),
+  siteAId: nonZeroInt,
+  siteBId: nonZeroInt.nullable().optional(),
   notes: z.string().trim().max(2000).optional().nullable(),
   preset: z
     .enum(["pigtail", "4-fiber", "6-fiber", "12-fiber", "custom"])
@@ -30,54 +36,149 @@ const createCableSchema = z.object({
     .optional(),
 });
 
-export async function GET() {
+function resolveCableStrandDefs(body: z.infer<typeof createCableSchema>) {
+  let strandDefs: Array<{ label: string; colorHex: string }> = [];
+  if (body.category === "pigtail") {
+    strandDefs = [{ label: body.name, colorHex: "#e2e8f0" }];
+  } else if (body.category === "fiber") {
+    if (body.strands && body.strands.length > 0) {
+      strandDefs = body.strands.map((s) => ({
+        label: s.label,
+        colorHex: s.colorHex || guessFiberColorHex(s.label),
+      }));
+    } else if (body.preset === "4-fiber") {
+      strandDefs = TIA_598_COLORS.slice(0, 4);
+    } else if (body.preset === "6-fiber") {
+      strandDefs = TIA_598_COLORS.slice(0, 6);
+    } else if (body.preset === "12-fiber") {
+      strandDefs = TIA_598_COLORS.slice(0, 12);
+    }
+  }
+  return strandDefs;
+}
+
+export async function GET(req: NextRequest) {
   const auth = await requireApiSession();
   if ("error" in auth) return auth.error;
 
-  const [allSites, allCables, allStrands, allSplices] = await Promise.all([
-    db.select().from(sites),
-    db.select().from(cables).orderBy(asc(cables.name)),
-    db
-      .select()
-      .from(cableStrands)
-      .orderBy(asc(cableStrands.sortOrder), asc(cableStrands.id)),
-    db.select().from(splices),
-  ]);
-
-  const siteMap = new Map(allSites.map((s) => [s.id, s.name]));
-  const cableMap = new Map(allCables.map((c) => [c.id, c]));
-  const strandMap = new Map(allStrands.map((s) => [s.id, s]));
-  const pigtailPeerMap = buildPigtailPeerMap(allSplices, strandMap, cableMap);
-
-  return NextResponse.json({
-    cables: allCables.map((c) => ({
-      ...c,
-      siteAName: siteMap.get(c.siteAId) ?? "?",
-      siteBName: c.siteBId ? siteMap.get(c.siteBId) ?? "?" : null,
-      strands:
-        c.category === "fiber" || c.category === "pigtail"
-          ? allStrands
-              .filter((s) => s.cableId === c.id)
-              .map((s) => {
-                const peer =
-                  c.category === "pigtail" ? pigtailPeerMap.get(s.id) : undefined;
-                return {
-                  ...s,
-                  splicedToLabel: peer?.label ?? null,
-                  splicedToColorHex: peer?.colorHex ?? null,
-                };
-              })
-          : [],
-    })),
-  });
+  const scenarioId = await getActiveScenarioId(req);
+  const data = await loadCablesList(scenarioId);
+  return NextResponse.json(data);
 }
 
 export async function POST(req: NextRequest) {
-  const auth = await requireApiSession();
-  if ("error" in auth) return auth.error;
+  const current = await requireCurrentUser();
+  if ("error" in current) return current.error;
 
   try {
+    const scenarioId = await getActiveScenarioId(req);
     const body = createCableSchema.parse(await req.json());
+    const resolvedSiteBId =
+      body.siteBId ??
+      (body.category === "pigtail" || body.category === "fiber_patch"
+        ? body.siteAId
+        : null);
+    const strandDefs = resolveCableStrandDefs(body);
+
+    if (scenarioId !== null) {
+      const { projected } = await loadProjectedContext(scenarioId);
+      const siteA = projected.sites.find((s) => s.id === body.siteAId);
+      if (!siteA) return jsonError("Site A not found", 404);
+
+      if (resolvedSiteBId) {
+        const siteB = projected.sites.find((s) => s.id === resolvedSiteBId);
+        if (!siteB) return jsonError("Site B not found", 404);
+        const clusterErr = validateCableSameCluster(siteA, siteB);
+        if (clusterErr) return jsonError(clusterErr, 409);
+      }
+
+      if (
+        projected.cables.some(
+          (c) =>
+            c.siteAId === body.siteAId &&
+            c.name.toLowerCase() === body.name.toLowerCase()
+        )
+      ) {
+        return jsonError(
+          `A pigtail or cable named "${body.name}" already exists at this site.`,
+          409
+        );
+      }
+
+      if (
+        body.category !== "pigtail" &&
+        projected.cables.some(
+          (c) =>
+            c.category !== "pigtail" &&
+            c.name.toLowerCase() === body.name.toLowerCase()
+        )
+      ) {
+        return jsonError(`A cable named "${body.name}" already exists.`, 409);
+      }
+
+      const result = await db.transaction(async (tx) => {
+        const { virtualId: cableId } = await insertScenarioChange(
+          {
+            scenarioId,
+            opType: "add_cable",
+            payload: {
+              name: body.name,
+              category: body.category,
+              siteAId: body.siteAId,
+              siteBId: resolvedSiteBId,
+              notes: body.notes || null,
+            },
+            userId: current.user.id,
+          },
+          tx
+        );
+
+        const strands = [];
+        for (let idx = 0; idx < strandDefs.length; idx++) {
+          const s = strandDefs[idx];
+          const { virtualId: strandId } = await insertScenarioChange(
+            {
+              scenarioId,
+              opType: "add_strand",
+              payload: {
+                cableId,
+                label: s.label,
+                colorHex: s.colorHex,
+                sortOrder: idx + 1,
+                notes: null,
+              },
+              userId: current.user.id,
+            },
+            tx
+          );
+          strands.push({
+            id: strandId,
+            cableId,
+            label: s.label,
+            colorHex: s.colorHex,
+            sortOrder: idx + 1,
+            notes: null,
+          });
+        }
+
+        return {
+          id: cableId,
+          name: body.name,
+          category: body.category,
+          siteAId: body.siteAId,
+          siteBId: resolvedSiteBId,
+          notes: body.notes || null,
+          changeStatus: "added" as const,
+          strands,
+        };
+      });
+
+      return NextResponse.json({ cable: result }, { status: 201 });
+    }
+
+    if (body.siteAId < 0 || (body.siteBId && body.siteBId < 0)) {
+      return jsonError("Invalid site id", 400);
+    }
 
     const [siteA] = await db
       .select()
@@ -135,32 +236,10 @@ export async function POST(req: NextRequest) {
       name: body.name,
       category: body.category,
       siteAId: body.siteAId,
-      siteBId:
-        body.siteBId ??
-        (body.category === "pigtail" || body.category === "fiber_patch"
-          ? body.siteAId
-          : null),
+      siteBId: resolvedSiteBId,
       notes: body.notes || null,
     });
     const cableId = res.insertId;
-
-    let strandDefs: Array<{ label: string; colorHex: string }> = [];
-    if (body.category === "pigtail") {
-      strandDefs = [{ label: body.name, colorHex: "#e2e8f0" }];
-    } else if (body.category === "fiber") {
-      if (body.strands && body.strands.length > 0) {
-        strandDefs = body.strands.map((s) => ({
-          label: s.label,
-          colorHex: s.colorHex || guessFiberColorHex(s.label),
-        }));
-      } else if (body.preset === "4-fiber") {
-        strandDefs = TIA_598_COLORS.slice(0, 4);
-      } else if (body.preset === "6-fiber") {
-        strandDefs = TIA_598_COLORS.slice(0, 6);
-      } else if (body.preset === "12-fiber") {
-        strandDefs = TIA_598_COLORS.slice(0, 12);
-      }
-    }
 
     if (strandDefs.length > 0) {
       await db.insert(cableStrands).values(

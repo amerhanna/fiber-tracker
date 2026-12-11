@@ -2,24 +2,46 @@ import { NextRequest, NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { cables, cableStrands, splices } from "@/db/schema";
+import { getActiveScenarioId } from "@/lib/active-scenario";
 import {
   handleRouteError,
   jsonError,
-  parseId,
-  requireApiSession,
+  parseEntityId,
+  requireCurrentUser,
 } from "@/lib/api-helpers";
+import {
+  deletePlannedChangeCascade,
+  recordScenarioRemoval,
+} from "@/lib/scenario-db";
 
 export async function DELETE(
-  _req: NextRequest,
+  req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
-  const auth = await requireApiSession();
-  if ("error" in auth) return auth.error;
+  const current = await requireCurrentUser();
+  if ("error" in current) return current.error;
 
-  const id = parseId((await context.params).id);
+  const scenarioId = await getActiveScenarioId(req);
+  const id = parseEntityId((await context.params).id, scenarioId !== null);
   if (!id) return jsonError("Invalid splice id", 400);
 
   try {
+    if (scenarioId !== null) {
+      if (id < 0) {
+        const deleted = await deletePlannedChangeCascade(scenarioId, id);
+        if (deleted.length === 0) return jsonError("Planned splice not found", 404);
+        return NextResponse.json({ ok: true });
+      }
+      const [existing] = await db
+        .select({ id: splices.id })
+        .from(splices)
+        .where(eq(splices.id, id))
+        .limit(1);
+      if (!existing) return jsonError("Splice not found", 404);
+      await recordScenarioRemoval(scenarioId, "remove_splice", id, current.user.id);
+      return NextResponse.json({ ok: true });
+    }
+
     const [existing] = await db
       .select()
       .from(splices)

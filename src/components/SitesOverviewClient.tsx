@@ -18,6 +18,7 @@ import {
   Save,
   Search,
   Trash2,
+  Undo2,
 } from "lucide-react";
 import { ModalDialog } from "./ModalDialog";
 
@@ -42,6 +43,7 @@ interface SiteSummary {
   spliceBoxCount: number;
   equipmentCount: number;
   connectionCount: number;
+  changeStatus?: "added";
 }
 
 interface CableSummary {
@@ -52,12 +54,44 @@ interface CableSummary {
   siteBId: number | null;
   strandCount: number;
   isIntraSite: boolean;
+  changeStatus?: "added";
+}
+
+interface RemovedSiteSummary {
+  id: number;
+  clusterId: number;
+  clusterName: string;
+  name: string;
+  address: string | null;
+  notes: string | null;
+  mapX: number | null;
+  mapY: number | null;
+  changeId: number;
+}
+
+interface RemovedCableSummary {
+  id: number;
+  name: string;
+  category: string;
+  siteAId: number;
+  siteBId: number | null;
+  strandCount: number;
+  isIntraSite: boolean;
+  changeId: number;
+  direct: boolean;
 }
 
 interface NetworkOverviewData {
+  activeScenario?: {
+    id: number;
+    name: string;
+    description: string | null;
+  } | null;
   clusters: ClusterSummary[];
   sites: SiteSummary[];
   cables: CableSummary[];
+  removedSites?: RemovedSiteSummary[];
+  removedCables?: RemovedCableSummary[];
 }
 
 const SVG_WIDTH = 800;
@@ -92,12 +126,20 @@ function defaultCircularPos(idx: number, count: number) {
 export function SitesOverviewClient({
   initialData,
   initialClusterId = null,
+  scenarioOverrideId = null,
 }: {
   initialData: NetworkOverviewData;
   initialClusterId?: number | null;
+  scenarioOverrideId?: number | null;
 }) {
   const router = useRouter();
   const [data, setData] = useState(initialData);
+  const [showRemovedOnMap, setShowRemovedOnMap] = useState(true);
+
+  const scenarioQuery = scenarioOverrideId
+    ? `?scenario=${scenarioOverrideId}`
+    : "";
+  const isPlanningMode = Boolean(data.activeScenario);
   const [selectedClusterId, setSelectedClusterId] = useState<number | null>(
     () => {
       if (
@@ -173,7 +215,7 @@ export function SitesOverviewClient({
   }
 
   async function refresh(preferClusterId?: number | null) {
-    const res = await fetch("/api/sites");
+    const res = await fetch(`/api/sites${scenarioQuery}`);
     if (res.ok) {
       const next: NetworkOverviewData = await res.json();
       setData(next);
@@ -215,7 +257,9 @@ export function SitesOverviewClient({
     setSaving(true);
     setError(null);
     try {
-      const url = editing ? `/api/sites/${editing.id}` : "/api/sites";
+      const url = editing
+        ? `/api/sites/${editing.id}${scenarioQuery}`
+        : `/api/sites${scenarioQuery}`;
       const method = editing ? "PATCH" : "POST";
       const parsedClusterId = siteClusterId ? Number(siteClusterId) : undefined;
       const res = await fetch(url, {
@@ -241,20 +285,34 @@ export function SitesOverviewClient({
   }
 
   async function handleDeleteSite(site: SiteSummary) {
-    if (
-      !confirm(
-        `Delete site "${site.name}"? This will also delete its equipment, splice boxes, cables to/from this site, and all related splices and connections.`
-      )
-    ) {
+    const msg = isPlanningMode
+      ? site.id < 0
+        ? `Remove planned site "${site.name}" from this scenario?`
+        : `Plan removal of "${site.name}" in this scenario? Live data is untouched until effectuated.`
+      : `Delete site "${site.name}"? This will also delete its equipment, splice boxes, cables to/from this site, and all related splices and connections.`;
+    if (!confirm(msg)) {
       return;
     }
-    const res = await fetch(`/api/sites/${site.id}`, { method: "DELETE" });
+    const res = await fetch(`/api/sites/${site.id}${scenarioQuery}`, {
+      method: "DELETE",
+    });
     const json = await res.json();
     if (!res.ok) {
       alert(json.error || "Failed to delete site");
       return;
     }
     await refresh();
+  }
+
+  async function handleUndoScenarioChange(changeId: number) {
+    const scId = data.activeScenario?.id;
+    if (!scId) return;
+    const res = await fetch(`/api/scenarios/${scId}/changes/${changeId}`, {
+      method: "DELETE",
+    });
+    if (res.ok) {
+      await refresh();
+    }
   }
 
   function openCreateCluster() {
@@ -358,6 +416,26 @@ export function SitesOverviewClient({
     [data.cables, clusterSiteIds]
   );
 
+  const removedInterSiteCables = useMemo(
+    () =>
+      (data.removedCables ?? []).filter(
+        (c) =>
+          !c.isIntraSite &&
+          c.siteBId &&
+          clusterSiteIds.has(c.siteAId) &&
+          clusterSiteIds.has(c.siteBId)
+      ),
+    [data.removedCables, clusterSiteIds]
+  );
+
+  const removedClusterSites = useMemo(
+    () =>
+      activeCluster
+        ? (data.removedSites ?? []).filter((s) => s.clusterId === activeCluster.id)
+        : [],
+    [data.removedSites, activeCluster]
+  );
+
   // Merge saved DB coordinates, circular fallback, and active drag drafts
   const sitePos = useMemo(() => {
     const map = new Map<number, { x: number; y: number }>();
@@ -379,41 +457,56 @@ export function SitesOverviewClient({
 
   // Group cables sharing identical endpoint pairs so multiple trunks fan out cleanly
   const cableCurves = useMemo(() => {
-    const pairBuckets = new Map<string, number[]>();
-    for (const cable of interSiteCables) {
+    const visibleRemoved =
+      isPlanningMode && showRemovedOnMap ? removedInterSiteCables : [];
+    const allDrawable = [
+      ...interSiteCables.map((c) => ({
+        key: `live:${c.id}`,
+        siteAId: c.siteAId,
+        siteBId: c.siteBId,
+      })),
+      ...visibleRemoved.map((c) => ({
+        key: `rem:${c.id}`,
+        siteAId: c.siteAId,
+        siteBId: c.siteBId,
+      })),
+    ];
+
+    const pairBuckets = new Map<string, string[]>();
+    for (const cable of allDrawable) {
       if (!cable.siteBId) continue;
       const key =
         cable.siteAId < cable.siteBId
           ? `${cable.siteAId}-${cable.siteBId}`
           : `${cable.siteBId}-${cable.siteAId}`;
       const list = pairBuckets.get(key) ?? [];
-      list.push(cable.id);
+      list.push(cable.key);
       pairBuckets.set(key, list);
     }
 
     const result = new Map<
-      number,
+      string,
       { path: string; labelX: number; labelY: number }
     >();
-    for (const cable of interSiteCables) {
+    for (const cable of allDrawable) {
       if (!cable.siteBId) continue;
       const a = sitePos.get(cable.siteAId);
       const b = sitePos.get(cable.siteBId);
       if (!a || !b) continue;
 
-      const key =
+      const pairKey =
         cable.siteAId < cable.siteBId
           ? `${cable.siteAId}-${cable.siteBId}`
           : `${cable.siteBId}-${cable.siteAId}`;
-      const siblings = pairBuckets.get(key) ?? [cable.id];
-      const idx = siblings.indexOf(cable.id);
+      const siblings = pairBuckets.get(pairKey) ?? [cable.key];
+      const idx = siblings.indexOf(cable.key);
       const offsetIndex = idx - (siblings.length - 1) / 2;
 
       const mx = (a.x + b.x) / 2;
       const my = (a.y + b.y) / 2;
 
       if (offsetIndex === 0) {
-        result.set(cable.id, {
+        result.set(cable.key, {
           path: `M ${a.x} ${a.y} L ${b.x} ${b.y}`,
           labelX: mx,
           labelY: my,
@@ -427,10 +520,9 @@ export function SitesOverviewClient({
         const spread = offsetIndex * 34;
         const cx = mx + nx * spread;
         const cy = my + ny * spread;
-        // Quadratic curve midpoint at t=0.5 is 0.25*a + 0.5*c + 0.25*b
         const lx = 0.25 * a.x + 0.5 * cx + 0.25 * b.x;
         const ly = 0.25 * a.y + 0.5 * cy + 0.25 * b.y;
-        result.set(cable.id, {
+        result.set(cable.key, {
           path: `M ${a.x} ${a.y} Q ${cx} ${cy} ${b.x} ${b.y}`,
           labelX: lx,
           labelY: ly,
@@ -438,7 +530,13 @@ export function SitesOverviewClient({
       }
     }
     return result;
-  }, [interSiteCables, sitePos]);
+  }, [
+    interSiteCables,
+    removedInterSiteCables,
+    isPlanningMode,
+    showRemovedOnMap,
+    sitePos,
+  ]);
 
   function clientToSvg(clientX: number, clientY: number) {
     const svg = svgRef.current;
@@ -479,7 +577,7 @@ export function SitesOverviewClient({
       });
 
       const res = await fetch(
-        `/api/clusters/${activeCluster.id}/positions`,
+        `/api/clusters/${activeCluster.id}/positions${scenarioQuery}`,
         {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
@@ -582,7 +680,7 @@ export function SitesOverviewClient({
     }
 
     if (!drag.moved) {
-      router.push(`/sites/${siteId}`);
+      router.push(`/sites/${siteId}${scenarioQuery}`);
       return;
     }
 
@@ -706,6 +804,17 @@ export function SitesOverviewClient({
               <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] text-slate-600">
                 <Move className="h-3 w-3" /> Drag sites to move · Click to inspect
               </span>
+              {isPlanningMode ? (
+                <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-600 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={showRemovedOnMap}
+                    onChange={(e) => setShowRemovedOnMap(e.target.checked)}
+                    className="rounded border-slate-300 text-red-600"
+                  />
+                  Show planned removals
+                </label>
+              ) : null}
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs text-slate-500 mr-1">
@@ -755,20 +864,28 @@ export function SitesOverviewClient({
               className="w-full min-w-[540px] max-h-96 select-none rounded-lg bg-slate-50 border border-slate-100 touch-none"
             >
               {interSiteCables.map((cable) => {
-                const curve = cableCurves.get(cable.id);
+                const curve = cableCurves.get(`live:${cable.id}`);
                 if (!curve) return null;
-                const labelText = `${cable.name}${
+                const isPlanned = cable.changeStatus === "added";
+                const labelText = `${isPlanned ? "+ " : ""}${cable.name}${
                   cable.strandCount > 0 ? ` (${cable.strandCount}f)` : ` (${cable.category})`
                 }`;
                 const pillWidth = Math.max(58, labelText.length * 6.5 + 14);
                 return (
-                  <g key={cable.id}>
+                  <g key={`live:${cable.id}`}>
                     <path
                       d={curve.path}
                       fill="none"
-                      stroke={cable.category === "ethernet" ? "#0d9488" : "#2563eb"}
-                      strokeWidth={2.5}
-                      strokeOpacity={0.65}
+                      stroke={
+                        isPlanned
+                          ? "#16a34a"
+                          : cable.category === "ethernet"
+                          ? "#0d9488"
+                          : "#2563eb"
+                      }
+                      strokeWidth={isPlanned ? 2.75 : 2.5}
+                      strokeDasharray={isPlanned ? "6 4" : undefined}
+                      strokeOpacity={isPlanned ? 0.9 : 0.65}
                     />
                     <rect
                       x={curve.labelX - pillWidth / 2}
@@ -776,8 +893,8 @@ export function SitesOverviewClient({
                       width={pillWidth}
                       height={22}
                       rx={6}
-                      fill="#ffffff"
-                      stroke="#cbd5e1"
+                      fill={isPlanned ? "#f0fdf4" : "#ffffff"}
+                      stroke={isPlanned ? "#86efac" : "#cbd5e1"}
                     />
                     <text
                       x={curve.labelX}
@@ -785,7 +902,7 @@ export function SitesOverviewClient({
                       textAnchor="middle"
                       fontSize={11}
                       fontWeight={600}
-                      fill="#1e293b"
+                      fill={isPlanned ? "#166534" : "#1e293b"}
                     >
                       {labelText}
                     </text>
@@ -793,10 +910,56 @@ export function SitesOverviewClient({
                 );
               })}
 
+              {isPlanningMode && showRemovedOnMap
+                ? removedInterSiteCables.map((cable) => {
+                    const curve = cableCurves.get(`rem:${cable.id}`);
+                    if (!curve) return null;
+                    const labelText = `- ${cable.name}${
+                      cable.strandCount > 0
+                        ? ` (${cable.strandCount}f)`
+                        : ` (${cable.category})`
+                    }`;
+                    const pillWidth = Math.max(58, labelText.length * 6.5 + 14);
+                    return (
+                      <g key={`rem:${cable.id}`}>
+                        <path
+                          d={curve.path}
+                          fill="none"
+                          stroke="#dc2626"
+                          strokeWidth={2.25}
+                          strokeDasharray="4 4"
+                          strokeOpacity={0.65}
+                        />
+                        <rect
+                          x={curve.labelX - pillWidth / 2}
+                          y={curve.labelY - 11}
+                          width={pillWidth}
+                          height={22}
+                          rx={6}
+                          fill="#fef2f2"
+                          stroke="#fca5a5"
+                        />
+                        <text
+                          x={curve.labelX}
+                          y={curve.labelY + 4}
+                          textAnchor="middle"
+                          fontSize={11}
+                          fontWeight={600}
+                          fill="#991b1b"
+                          textDecoration="line-through"
+                        >
+                          {labelText}
+                        </text>
+                      </g>
+                    );
+                  })
+                : null}
+
               {clusterSites.map((site) => {
                 const pos = sitePos.get(site.id);
                 if (!pos) return null;
                 const isDragging = draggingSiteId === site.id;
+                const isPlanned = site.changeStatus === "added";
                 return (
                   <g
                     key={site.id}
@@ -812,8 +975,21 @@ export function SitesOverviewClient({
                       width={NODE_W}
                       height={NODE_H}
                       rx={10}
-                      fill={isDragging ? "#eff6ff" : "#ffffff"}
-                      stroke={isDragging ? "#2563eb" : "#0f172a"}
+                      fill={
+                        isDragging
+                          ? "#eff6ff"
+                          : isPlanned
+                          ? "#f0fdf4"
+                          : "#ffffff"
+                      }
+                      stroke={
+                        isDragging
+                          ? "#2563eb"
+                          : isPlanned
+                          ? "#16a34a"
+                          : "#0f172a"
+                      }
+                      strokeDasharray={isPlanned && !isDragging ? "5 3" : undefined}
                       strokeWidth={isDragging ? 2.2 : 1.5}
                     />
                     <text
@@ -822,19 +998,20 @@ export function SitesOverviewClient({
                       textAnchor="middle"
                       fontSize={12}
                       fontWeight={700}
-                      fill="#0f172a"
+                      fill={isPlanned ? "#14532d" : "#0f172a"}
                       pointerEvents="none"
                     >
-                      {site.name}
+                      {isPlanned ? `+ ${site.name}` : site.name}
                     </text>
                     <text
                       x={pos.x}
                       y={pos.y + 13}
                       textAnchor="middle"
                       fontSize={10}
-                      fill="#64748b"
+                      fill={isPlanned ? "#15803d" : "#64748b"}
                       pointerEvents="none"
                     >
+                      {isPlanned ? "Planned · " : ""}
                       {site.spliceBoxCount} box · {site.equipmentCount} eq
                     </text>
                   </g>
@@ -842,6 +1019,22 @@ export function SitesOverviewClient({
               })}
             </svg>
           </div>
+          {isPlanningMode ? (
+            <div className="mt-2.5 flex flex-wrap items-center gap-4 text-[11px] text-slate-600">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="inline-block h-0.5 w-5 bg-blue-600" />
+                Current fiber / cable
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="inline-block h-0.5 w-5 border-t-2 border-dashed border-emerald-600" />
+                Planned addition
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="inline-block h-0.5 w-5 border-t-2 border-dashed border-red-600" />
+                Planned removal
+              </span>
+            </div>
+          ) : null}
         </section>
       ) : null}
 
@@ -883,33 +1076,56 @@ export function SitesOverviewClient({
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {filteredSites.map((site) => (
+          {filteredSites.map((site) => {
+            const isPlannedSite = site.changeStatus === "added";
+            const canEditSite = !isPlanningMode || site.id < 0;
+            return (
             <div
               key={site.id}
-              className="group flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-5 shadow-xs transition hover:border-blue-300 hover:shadow-sm"
+              className={`group flex flex-col justify-between rounded-xl border bg-white p-5 shadow-xs transition hover:border-blue-300 hover:shadow-sm ${
+                isPlannedSite
+                  ? "border-emerald-300 ring-1 ring-emerald-200/70"
+                  : "border-slate-200"
+              }`}
             >
               <div>
                 <div className="flex items-start justify-between gap-2">
                   <Link
-                    href={`/sites/${site.id}`}
-                    className="flex items-center gap-2 text-lg font-bold text-slate-900 hover:text-blue-700"
+                    href={`/sites/${site.id}${scenarioQuery}`}
+                    className="flex flex-wrap items-center gap-2 text-lg font-bold text-slate-900 hover:text-blue-700"
                   >
                     <MapPin className="h-4 w-4 text-blue-600 shrink-0" />
                     <span>{site.name}</span>
+                    {isPlannedSite ? (
+                      <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                        Planned
+                      </span>
+                    ) : null}
                   </Link>
                   <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => openEditSite(site)}
-                      aria-label={`Edit site ${site.name}`}
-                      className="rounded p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-                    >
-                      <Pencil className="h-3.5 w-3.5" />
-                    </button>
+                    {canEditSite ? (
+                      <button
+                        type="button"
+                        onClick={() => openEditSite(site)}
+                        aria-label={`Edit site ${site.name}`}
+                        className="rounded p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                    ) : null}
                     <button
                       type="button"
                       onClick={() => handleDeleteSite(site)}
-                      aria-label={`Delete site ${site.name}`}
+                      aria-label={
+                        isPlanningMode
+                          ? `Plan removal of site ${site.name}`
+                          : `Delete site ${site.name}`
+                      }
+                      title={
+                        isPlanningMode && site.id > 0
+                          ? "Plan removal of this site in scenario"
+                          : "Delete site"
+                      }
                       className="rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
@@ -958,7 +1174,7 @@ export function SitesOverviewClient({
                   {site.connectionCount} port connections
                 </span>
                 <Link
-                  href={`/sites/${site.id}`}
+                  href={`/sites/${site.id}${scenarioQuery}`}
                   className="inline-flex items-center gap-1 text-xs font-semibold text-blue-600 hover:text-blue-700"
                 >
                   <span>Inspect site</span>
@@ -966,9 +1182,57 @@ export function SitesOverviewClient({
                 </Link>
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
       )}
+
+      {isPlanningMode &&
+      (removedClusterSites.length > 0 || removedInterSiteCables.length > 0) ? (
+        <section className="rounded-xl border border-red-200 bg-red-50/70 p-4 space-y-2.5">
+          <div className="text-xs font-bold text-red-900">
+            Planned Removals in {activeCluster?.name ?? "Cluster"}
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {removedClusterSites.map((s) => (
+              <span
+                key={`rem-site-${s.id}`}
+                className="inline-flex items-center gap-2 rounded-lg border border-red-200 bg-white px-2.5 py-1 text-xs text-red-900"
+              >
+                <span className="line-through">Site: {s.name}</span>
+                <button
+                  type="button"
+                  onClick={() => void handleUndoScenarioChange(s.changeId)}
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-red-700 hover:underline"
+                >
+                  <Undo2 className="h-3 w-3" />
+                  Undo
+                </button>
+              </span>
+            ))}
+            {removedInterSiteCables
+              .filter((c) => c.direct)
+              .map((c) => (
+                <span
+                  key={`rem-cable-${c.id}`}
+                  className="inline-flex items-center gap-2 rounded-lg border border-red-200 bg-white px-2.5 py-1 text-xs text-red-900"
+                >
+                  <span className="line-through">
+                    Cable: {c.name} ({c.category})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void handleUndoScenarioChange(c.changeId)}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-red-700 hover:underline"
+                  >
+                    <Undo2 className="h-3 w-3" />
+                    Undo
+                  </button>
+                </span>
+              ))}
+          </div>
+        </section>
+      ) : null}
 
       {/* Site Create / Edit Modal */}
       <ModalDialog

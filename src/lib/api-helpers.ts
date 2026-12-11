@@ -125,3 +125,10 @@ export function parseId(raw: string): number | null {
   const n = Number(raw);
   return Number.isInteger(n) && n > 0 ? n : null;
 }
+
+export function parseEntityId(raw: string, allowNegative = false): number | null {
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n === 0) return null;
+  if (!allowNegative && n < 0) return null;
+  return n;
+}

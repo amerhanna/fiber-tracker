@@ -24,6 +24,7 @@ interface EquipmentPortRow {
   name: string;
   portType: string;
   colorHex: string | null;
+  changeStatus?: "added";
   connection: PortConnectionDetail | null;
 }
 
@@ -38,6 +39,7 @@ interface EquipmentRow {
   ipAddress: string | null;
   macAddress: string | null;
   notes?: string | null;
+  changeStatus?: "added";
   ports: EquipmentPortRow[];
 }
 
@@ -46,11 +48,13 @@ export function EquipmentClient({
   sites,
   templates,
   initialHighlightEqId = null,
+  isPlanningMode = false,
 }: {
   initialEquipment: EquipmentRow[];
   sites: Array<{ id: number; name: string }>;
   templates: EquipmentTemplateRow[];
   initialHighlightEqId?: number | null;
+  isPlanningMode?: boolean;
 }) {
   const router = useRouter();
   const [items, setItems] = useState(initialEquipment);
@@ -365,6 +369,11 @@ export function EquipmentClient({
                     <span className="font-mono text-sm font-bold text-slate-900">
                       {eq.name}
                     </span>
+                    {eq.changeStatus === "added" ? (
+                      <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                        Planned
+                      </span>
+                    ) : null}
                     <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-medium uppercase text-slate-600">
                       {formatEquipmentType(eq.type)}
                     </span>
@@ -389,14 +398,16 @@ export function EquipmentClient({
                     </Link>
                   </div>
                   <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => openEdit(eq)}
-                      aria-label={`Edit ${eq.name}`}
-                      className="rounded p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-                    >
-                      <Pencil className="h-4 w-4" />
-                    </button>
+                    {!isPlanningMode || eq.id < 0 ? (
+                      <button
+                        type="button"
+                        onClick={() => openEdit(eq)}
+                        aria-label={`Edit ${eq.name}`}
+                        className="rounded p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                      >
+                        <Pencil className="h-4 w-4" />
+                      </button>
+                    ) : null}
                     <button
                       type="button"
                       onClick={() => handleDelete(eq)}

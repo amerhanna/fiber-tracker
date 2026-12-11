@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { jsonError, parseId, requireApiSession } from "@/lib/api-helpers";
+import { getActiveScenarioId } from "@/lib/active-scenario";
+import { jsonError, parseEntityId, requireApiSession } from "@/lib/api-helpers";
 import { loadTopologyGraph } from "@/lib/topology-db";
 import { traceFromStart } from "@/lib/topology-rules";
 
@@ -7,13 +8,16 @@ export async function GET(req: NextRequest) {
   const auth = await requireApiSession();
   if ("error" in auth) return auth.error;
 
+  const scenarioId = await getActiveScenarioId(req);
+  const allowNegative = scenarioId !== null;
+
   const portIdRaw = req.nextUrl.searchParams.get("portId");
   const strandIdRaw = req.nextUrl.searchParams.get("strandId");
   const cableIdRaw = req.nextUrl.searchParams.get("cableId");
 
-  const portId = portIdRaw ? parseId(portIdRaw) : null;
-  const strandId = strandIdRaw ? parseId(strandIdRaw) : null;
-  const cableId = cableIdRaw ? parseId(cableIdRaw) : null;
+  const portId = portIdRaw ? parseEntityId(portIdRaw, allowNegative) : null;
+  const strandId = strandIdRaw ? parseEntityId(strandIdRaw, allowNegative) : null;
+  const cableId = cableIdRaw ? parseEntityId(cableIdRaw, allowNegative) : null;
 
   if (!portId && !strandId && !cableId) {
     return jsonError(
@@ -22,7 +26,7 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  const graph = await loadTopologyGraph();
+  const graph = await loadTopologyGraph(scenarioId);
   const hops = traceFromStart(
     graph,
     portId

@@ -8,6 +8,17 @@ import { FiberBadge } from "./FiberBadge";
 import { PortIcon } from "./PortIcon";
 
 export interface SiteDetailData {
+  activeScenario?: {
+    id: number;
+    name: string;
+    description: string | null;
+  } | null;
+  plannedRemovals?: Array<{
+    changeId: number;
+    entityType: string;
+    label: string;
+    direct: boolean;
+  }>;
   site: {
     id: number;
     clusterId: number;
@@ -15,6 +26,7 @@ export interface SiteDetailData {
     name: string;
     address: string | null;
     notes: string | null;
+    changeStatus?: "added";
   };
   allSites: Array<{ id: number; name: string; clusterId: number }>;
   cables: Array<{
@@ -28,6 +40,7 @@ export interface SiteDetailData {
     remoteSite: { id: number; name: string } | null;
     cableTerminationsHere: Array<{ refId: number; label: string }>;
     availableAsCableHere: boolean;
+    changeStatus?: "added";
     strands: Array<{
       id: number;
       cableId: number;
@@ -36,6 +49,7 @@ export interface SiteDetailData {
       splicedToLabel?: string | null;
       splicedToColorHex?: string | null;
       sortOrder: number;
+      changeStatus?: "added";
       terminationsHere: Array<{
         kind: "splice" | "port";
         label: string;
@@ -49,11 +63,13 @@ export interface SiteDetailData {
     siteId: number;
     name: string;
     notes: string | null;
+    changeStatus?: "added";
     splices: Array<{
       id: number;
       tray: string | null;
       notes: string | null;
       colorMismatch: boolean;
+      changeStatus?: "added";
       strandA: {
         id: number;
         label: string;
@@ -86,6 +102,7 @@ export interface SiteDetailData {
     ipAddress: string | null;
     macAddress: string | null;
     notes: string | null;
+    changeStatus?: "added";
     ports: Array<{
       id: number;
       equipmentId: number;
@@ -93,11 +110,13 @@ export interface SiteDetailData {
       portType: string;
       colorHex?: string | null;
       sortOrder: number;
+      changeStatus?: "added";
       connection: null | {
         id: number;
         kind: "strand" | "cable" | "port" | "external";
         label: string | null;
         summary: string;
+        changeStatus?: "added";
         strand?: {
           id: number;
           label: string;
@@ -180,10 +199,15 @@ export function SiteDiagram({
                   {regularCables.map((cable) => (
                     <div
                       key={cable.id}
-                      className="rounded-lg border border-slate-200 bg-slate-50 p-3"
+                      className={`rounded-lg border p-3 ${
+                        cable.changeStatus === "added"
+                          ? "border-emerald-300 bg-emerald-50/50"
+                          : "border-slate-200 bg-slate-50"
+                      }`}
                     >
                       <div className="flex items-center justify-between gap-2 mb-2">
                         <span className="font-mono text-xs font-bold text-slate-900">
+                          {cable.changeStatus === "added" ? "+ " : ""}
                           {cable.name}
                         </span>
                         {cable.remoteSite ? (

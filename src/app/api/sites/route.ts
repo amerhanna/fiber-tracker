@@ -3,11 +3,14 @@ import { asc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { clusters, sites } from "@/db/schema";
+import { getActiveScenarioId } from "@/lib/active-scenario";
 import {
   handleRouteError,
   jsonError,
   requireApiSession,
+  requireCurrentUser,
 } from "@/lib/api-helpers";
+import { insertScenarioChange, loadProjectedContext } from "@/lib/scenario-db";
 import { loadNetworkOverview } from "@/lib/topology-db";
 
 const createSiteSchema = z.object({
@@ -17,19 +20,21 @@ const createSiteSchema = z.object({
   notes: z.string().trim().max(2000).optional().nullable(),
 });
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   const auth = await requireApiSession();
   if ("error" in auth) return auth.error;
 
-  const overview = await loadNetworkOverview();
+  const scenarioId = await getActiveScenarioId(req);
+  const overview = await loadNetworkOverview(scenarioId);
   return NextResponse.json(overview);
 }
 
 export async function POST(req: NextRequest) {
-  const auth = await requireApiSession();
-  if ("error" in auth) return auth.error;
+  const current = await requireCurrentUser();
+  if ("error" in current) return current.error;
 
   try {
+    const scenarioId = await getActiveScenarioId(req);
     const body = createSiteSchema.parse(await req.json());
     let targetClusterId = body.clusterId;
     if (targetClusterId !== undefined) {
@@ -54,6 +59,47 @@ export async function POST(req: NextRequest) {
         });
         targetClusterId = ins.insertId;
       }
+    }
+
+    if (scenarioId !== null) {
+      const { projected } = await loadProjectedContext(scenarioId);
+      if (
+        projected.sites.some(
+          (s) => s.name.toLowerCase() === body.name.toLowerCase()
+        )
+      ) {
+        return jsonError("A site with that name already exists.", 409);
+      }
+
+      const { virtualId } = await insertScenarioChange({
+        scenarioId,
+        opType: "add_site",
+        payload: {
+          clusterId: targetClusterId,
+          name: body.name,
+          address: body.address || null,
+          notes: body.notes || null,
+          mapX: null,
+          mapY: null,
+        },
+        userId: current.user.id,
+      });
+
+      return NextResponse.json(
+        {
+          site: {
+            id: virtualId,
+            clusterId: targetClusterId,
+            name: body.name,
+            address: body.address || null,
+            notes: body.notes || null,
+            mapX: null,
+            mapY: null,
+            changeStatus: "added",
+          },
+        },
+        { status: 201 }
+      );
     }
 
     const [res] = await db.insert(sites).values({

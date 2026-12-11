@@ -1,23 +1,20 @@
 import { NextRequest, NextResponse } from "next/server";
-import { asc, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import {
-  cables,
-  cableStrands,
-  sites,
-  spliceBoxes,
-  splices,
-} from "@/db/schema";
+import { sites, spliceBoxes } from "@/db/schema";
+import { getActiveScenarioId } from "@/lib/active-scenario";
 import {
   handleRouteError,
   jsonError,
   requireApiSession,
+  requireCurrentUser,
 } from "@/lib/api-helpers";
-import { buildPigtailPeerMap } from "@/lib/topology-rules";
+import { insertScenarioChange, loadProjectedContext } from "@/lib/scenario-db";
+import { loadSpliceBoxesList } from "@/lib/topology-db";
 
 const createBoxSchema = z.object({
-  siteId: z.number().int().positive(),
+  siteId: z.number().int().refine((n) => n !== 0),
   name: z.string().trim().min(1).max(128),
   notes: z.string().trim().max(2000).optional().nullable(),
 });
@@ -26,80 +23,67 @@ export async function GET(req: NextRequest) {
   const auth = await requireApiSession();
   if ("error" in auth) return auth.error;
 
+  const scenarioId = await getActiveScenarioId(req);
   const siteIdParam = req.nextUrl.searchParams.get("siteId");
-  const [allSites, allBoxes, allSplices, allStrands, allCables] =
-    await Promise.all([
-      db.select().from(sites),
-      siteIdParam
-        ? db
-            .select()
-            .from(spliceBoxes)
-            .where(eq(spliceBoxes.siteId, Number(siteIdParam)))
-            .orderBy(asc(spliceBoxes.name))
-        : db.select().from(spliceBoxes).orderBy(asc(spliceBoxes.name)),
-      db.select().from(splices).orderBy(asc(splices.id)),
-      db.select().from(cableStrands),
-      db.select().from(cables),
-    ]);
+  const filterSiteId =
+    siteIdParam && Number.isInteger(Number(siteIdParam)) && Number(siteIdParam) !== 0
+      ? Number(siteIdParam)
+      : undefined;
 
-  const siteMap = new Map(allSites.map((s) => [s.id, s.name]));
-  const strandMap = new Map(allStrands.map((s) => [s.id, s]));
-  const cableMap = new Map(allCables.map((c) => [c.id, c]));
-  const pigtailPeerMap = buildPigtailPeerMap(allSplices, strandMap, cableMap);
-
-  return NextResponse.json({
-    spliceBoxes: allBoxes.map((b) => ({
-      ...b,
-      siteName: siteMap.get(b.siteId) ?? "?",
-      splices: allSplices
-        .filter((sp) => sp.spliceBoxId === b.id)
-        .map((sp) => {
-          const sA = strandMap.get(sp.strandAId);
-          const sB = strandMap.get(sp.strandBId);
-          const cA = sA ? cableMap.get(sA.cableId) : null;
-          const cB = sB ? cableMap.get(sB.cableId) : null;
-          return {
-            ...sp,
-            strandA: sA
-              ? {
-                  ...sA,
-                  cableName: cA?.name ?? "?",
-                  splicedToLabel:
-                    cA?.category === "pigtail"
-                      ? pigtailPeerMap.get(sA.id)?.label ?? null
-                      : null,
-                  splicedToColorHex:
-                    cA?.category === "pigtail"
-                      ? pigtailPeerMap.get(sA.id)?.colorHex ?? null
-                      : null,
-                }
-              : null,
-            strandB: sB
-              ? {
-                  ...sB,
-                  cableName: cB?.name ?? "?",
-                  splicedToLabel:
-                    cB?.category === "pigtail"
-                      ? pigtailPeerMap.get(sB.id)?.label ?? null
-                      : null,
-                  splicedToColorHex:
-                    cB?.category === "pigtail"
-                      ? pigtailPeerMap.get(sB.id)?.colorHex ?? null
-                      : null,
-                }
-              : null,
-          };
-        }),
-    })),
-  });
+  const data = await loadSpliceBoxesList(filterSiteId, scenarioId);
+  return NextResponse.json(data);
 }
 
 export async function POST(req: NextRequest) {
-  const auth = await requireApiSession();
-  if ("error" in auth) return auth.error;
+  const current = await requireCurrentUser();
+  if ("error" in current) return current.error;
 
   try {
+    const scenarioId = await getActiveScenarioId(req);
     const body = createBoxSchema.parse(await req.json());
+
+    if (scenarioId !== null) {
+      const { projected } = await loadProjectedContext(scenarioId);
+      const site = projected.sites.find((s) => s.id === body.siteId);
+      if (!site) return jsonError("Site not found", 404);
+
+      if (
+        projected.spliceBoxes.some(
+          (b) =>
+            b.siteId === body.siteId &&
+            b.name.toLowerCase() === body.name.toLowerCase()
+        )
+      ) {
+        return jsonError("A splice box with that name already exists at this site.", 409);
+      }
+
+      const { virtualId } = await insertScenarioChange({
+        scenarioId,
+        opType: "add_splice_box",
+        payload: {
+          siteId: body.siteId,
+          name: body.name,
+          notes: body.notes || null,
+        },
+        userId: current.user.id,
+      });
+
+      return NextResponse.json(
+        {
+          spliceBox: {
+            id: virtualId,
+            siteId: body.siteId,
+            name: body.name,
+            notes: body.notes || null,
+            changeStatus: "added",
+          },
+        },
+        { status: 201 }
+      );
+    }
+
+    if (body.siteId < 0) return jsonError("Invalid site id", 400);
+
     const [site] = await db
       .select()
       .from(sites)

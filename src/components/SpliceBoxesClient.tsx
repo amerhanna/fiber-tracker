@@ -13,6 +13,7 @@ interface BoxRow {
   siteName: string;
   name: string;
   notes: string | null;
+  changeStatus?: "added";
   splices: Array<{
     id: number;
     tray: string | null;
@@ -36,9 +37,11 @@ interface BoxRow {
 export function SpliceBoxesClient({
   initialBoxes,
   sites,
+  isPlanningMode = false,
 }: {
   initialBoxes: BoxRow[];
   sites: Array<{ id: number; name: string }>;
+  isPlanningMode?: boolean;
 }) {
   const router = useRouter();
   const [boxes, setBoxes] = useState(initialBoxes);
@@ -148,6 +151,11 @@ export function SpliceBoxesClient({
                   <h2 className="font-mono text-sm font-bold text-slate-900">
                     {box.name}
                   </h2>
+                  {box.changeStatus === "added" ? (
+                    <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                      Planned
+                    </span>
+                  ) : null}
                   <Link
                     href={`/sites/${box.siteId}`}
                     className="rounded bg-blue-50 px-2 py-0.5 text-xs font-medium text-blue-700 hover:bg-blue-100"
@@ -160,14 +168,16 @@ export function SpliceBoxesClient({
                 ) : null}
               </div>
               <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => openEdit(box)}
-                  aria-label={`Edit ${box.name}`}
-                  className="rounded p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-                >
-                  <Pencil className="h-4 w-4" />
-                </button>
+                {!isPlanningMode || box.id < 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => openEdit(box)}
+                    aria-label={`Edit ${box.name}`}
+                    className="rounded p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                  >
+                    <Pencil className="h-4 w-4" />
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   onClick={() => handleDelete(box)}

@@ -16,6 +16,7 @@ import {
   Plus,
   Route,
   Trash2,
+  Undo2,
   Unplug,
 } from "lucide-react";
 import { cableCategories, equipmentTypes, portTypes } from "@/db/schema";
@@ -35,11 +36,18 @@ import { TraceModal } from "./TraceModal";
 
 export function SiteDetailClient({
   initialDetail,
+  scenarioOverrideId = null,
 }: {
   initialDetail: SiteDetailData;
+  scenarioOverrideId?: number | null;
 }) {
   const router = useRouter();
   const [detail, setDetail] = useState<SiteDetailData>(initialDetail);
+
+  const scenarioQuery = scenarioOverrideId
+    ? `?scenario=${scenarioOverrideId}`
+    : "";
+  const isPlanningMode = Boolean(detail.activeScenario);
   const [activeTab, setActiveTab] = useState<"patching" | "diagram">("patching");
   const [traceTarget, setTraceTarget] = useState<
     | { type: "port"; id: number; label: string }
@@ -231,10 +239,21 @@ export function SiteDetailClient({
   }
 
   async function refresh() {
-    const res = await fetch(`/api/sites/${detail.site.id}`);
+    const res = await fetch(`/api/sites/${detail.site.id}${scenarioQuery}`);
     if (res.ok) {
       setDetail(await res.json());
       router.refresh();
+    }
+  }
+
+  async function handleUndoRemoval(changeId: number) {
+    if (!detail.activeScenario) return;
+    const res = await fetch(
+      `/api/scenarios/${detail.activeScenario.id}/changes/${changeId}`,
+      { method: "DELETE" }
+    );
+    if (res.ok) {
+      await refresh();
     }
   }
 
@@ -730,7 +749,9 @@ export function SiteDetailClient({
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <Link
-            href={`/?cluster=${detail.site.clusterId}`}
+            href={`/?cluster=${detail.site.clusterId}${
+              scenarioOverrideId ? `&scenario=${scenarioOverrideId}` : ""
+            }`}
             className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-slate-900 mb-2"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
@@ -740,6 +761,11 @@ export function SiteDetailClient({
             <h1 className="text-2xl font-bold tracking-tight text-slate-900">
               Site: {detail.site.name}
             </h1>
+            {detail.site.changeStatus === "added" ? (
+              <span className="rounded-full bg-emerald-100 border border-emerald-200 px-2.5 py-0.5 text-xs font-bold text-emerald-800">
+                Planned Site
+              </span>
+            ) : null}
             <span className="rounded-full bg-indigo-50 border border-indigo-200 px-2.5 py-0.5 text-xs font-semibold text-indigo-700">
               {detail.site.clusterName}
             </span>
@@ -818,6 +844,33 @@ export function SiteDetailClient({
           </button>
         </div>
       </div>
+
+      {isPlanningMode && (detail.plannedRemovals?.length ?? 0) > 0 ? (
+        <section className="rounded-xl border border-red-200 bg-red-50/70 p-4 space-y-2">
+          <div className="text-xs font-bold text-red-900">
+            Planned Removals at {detail.site.name} ({detail.plannedRemovals!.length})
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {detail.plannedRemovals!.map((rem) => (
+              <span
+                key={rem.changeId}
+                className="inline-flex items-center gap-2 rounded-lg border border-red-200 bg-white px-2.5 py-1 text-xs text-red-900"
+              >
+                <span className="font-semibold">{rem.entityType}:</span>
+                <span className="line-through">{rem.label}</span>
+                <button
+                  type="button"
+                  onClick={() => void handleUndoRemoval(rem.changeId)}
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-red-700 hover:underline"
+                >
+                  <Undo2 className="h-3 w-3" />
+                  Undo
+                </button>
+              </span>
+            ))}
+          </div>
+        </section>
+      ) : null}
 
       {/* Tabs */}
       <div
@@ -975,6 +1028,11 @@ export function SiteDetailClient({
                                   <span className="font-mono text-sm font-bold text-slate-900">
                                     Cable {cable.name}
                                   </span>
+                                  {cable.changeStatus === "added" ? (
+                                    <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                                      Planned
+                                    </span>
+                                  ) : null}
                                   <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
                                     {formatCableCategory(cable.category)}
                                   </span>
@@ -995,7 +1053,7 @@ export function SiteDetailClient({
                             <div className="flex items-center gap-2">
                               {cable.remoteSite ? (
                                 <Link
-                                  href={`/sites/${cable.remoteSite.id}`}
+                                  href={`/sites/${cable.remoteSite.id}${scenarioQuery}`}
                                   className="inline-flex items-center gap-1 rounded-md bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-100"
                                 >
                                   <span>To {cable.remoteSite.name}</span>
@@ -1022,28 +1080,30 @@ export function SiteDetailClient({
                                   + Strand
                                 </button>
                               ) : null}
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setModalError(null);
-                                  setEditingCableId(cable.id);
-                                  setCableName(cable.name);
-                                  setCableCategory(
-                                    cable.category as (typeof cableCategories)[number]
-                                  );
-                                  setCableRemoteSiteId(
-                                    cable.remoteSite
-                                      ? String(cable.remoteSite.id)
-                                      : ""
-                                  );
-                                  setCableNotes(cable.notes ?? "");
-                                  setCableModalOpen(true);
-                                }}
-                                aria-label={`Edit cable ${cable.name}`}
-                                className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-                              >
-                                <Pencil className="h-3.5 w-3.5" />
-                              </button>
+                              {!isPlanningMode || cable.id < 0 ? (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setModalError(null);
+                                    setEditingCableId(cable.id);
+                                    setCableName(cable.name);
+                                    setCableCategory(
+                                      cable.category as (typeof cableCategories)[number]
+                                    );
+                                    setCableRemoteSiteId(
+                                      cable.remoteSite
+                                        ? String(cable.remoteSite.id)
+                                        : ""
+                                    );
+                                    setCableNotes(cable.notes ?? "");
+                                    setCableModalOpen(true);
+                                  }}
+                                  aria-label={`Edit cable ${cable.name}`}
+                                  className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                                >
+                                  <Pencil className="h-3.5 w-3.5" />
+                                </button>
+                              ) : null}
                               <button
                                 type="button"
                                 onClick={() =>
@@ -1373,22 +1433,24 @@ export function SiteDetailClient({
                                     >
                                       <Route className="h-3 w-3" /> Trace
                                     </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setModalError(null);
-                                        setEditingCableId(cable.id);
-                                        setCableName(cable.name);
-                                        setCableCategory("pigtail");
-                                        setCableRemoteSiteId("");
-                                        setCableNotes(cable.notes ?? "");
-                                        setCableModalOpen(true);
-                                      }}
-                                      aria-label={`Edit pigtail ${cable.name}`}
-                                      className="rounded p-1 text-slate-400 hover:bg-white hover:text-slate-700"
-                                    >
-                                      <Pencil className="h-3 w-3" />
-                                    </button>
+                                    {!isPlanningMode || cable.id < 0 ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setModalError(null);
+                                          setEditingCableId(cable.id);
+                                          setCableName(cable.name);
+                                          setCableCategory("pigtail");
+                                          setCableRemoteSiteId("");
+                                          setCableNotes(cable.notes ?? "");
+                                          setCableModalOpen(true);
+                                        }}
+                                        aria-label={`Edit pigtail ${cable.name}`}
+                                        className="rounded p-1 text-slate-400 hover:bg-white hover:text-slate-700"
+                                      >
+                                        <Pencil className="h-3 w-3" />
+                                      </button>
+                                    ) : null}
                                     <button
                                       type="button"
                                       onClick={() =>
@@ -1479,6 +1541,11 @@ export function SiteDetailClient({
                               <h3 className="font-mono text-sm font-bold text-slate-900">
                                 {box.name}
                               </h3>
+                              {box.changeStatus === "added" ? (
+                                <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                                  Planned
+                                </span>
+                              ) : null}
                               <span className="rounded bg-amber-50 border border-amber-200 px-2 py-0.5 text-[11px] font-medium text-amber-800">
                                 {box.splices.length} splice
                                 {box.splices.length === 1 ? "" : "s"}
@@ -1492,20 +1559,22 @@ export function SiteDetailClient({
                           </div>
                         </div>
                         <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setModalError(null);
-                              setEditingBoxId(box.id);
-                              setBoxName(box.name);
-                              setBoxNotes(box.notes ?? "");
-                              setBoxModalOpen(true);
-                            }}
-                            aria-label={`Edit splice box ${box.name}`}
-                            className="rounded p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-                          >
-                            <Pencil className="h-3.5 w-3.5" />
-                          </button>
+                          {!isPlanningMode || box.id < 0 ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setModalError(null);
+                                setEditingBoxId(box.id);
+                                setBoxName(box.name);
+                                setBoxNotes(box.notes ?? "");
+                                setBoxModalOpen(true);
+                              }}
+                              aria-label={`Edit splice box ${box.name}`}
+                              className="rounded p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                          ) : null}
                           <button
                             type="button"
                             onClick={() => handleDeleteBox(box.id, box.name)}
@@ -1715,6 +1784,11 @@ export function SiteDetailClient({
                         <h3 className="font-mono text-sm font-bold text-slate-900">
                           {eq.name}
                         </h3>
+                        {eq.changeStatus === "added" ? (
+                          <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                            Planned
+                          </span>
+                        ) : null}
                         <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-medium uppercase text-slate-600">
                           {formatEquipmentType(eq.type)}
                         </span>
@@ -1756,27 +1830,29 @@ export function SiteDetailClient({
                         >
                           + Add Port
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setModalError(null);
-                            setEditingEqId(eq.id);
-                            setEqName(eq.name);
-                            setEqType(
-                              eq.type as (typeof equipmentTypes)[number]
-                            );
-                            setEqModel(eq.model ?? "");
-                            setEqAddressable(eq.addressable);
-                            setEqIpAddress(eq.ipAddress ?? "");
-                            setEqMacAddress(eq.macAddress ?? "");
-                            setEqNotes(eq.notes ?? "");
-                            setEqModalOpen(true);
-                          }}
-                          aria-label={`Edit equipment ${eq.name}`}
-                          className="rounded p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-                        >
-                          <Pencil className="h-3.5 w-3.5" />
-                        </button>
+                        {!isPlanningMode || eq.id < 0 ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setModalError(null);
+                              setEditingEqId(eq.id);
+                              setEqName(eq.name);
+                              setEqType(
+                                eq.type as (typeof equipmentTypes)[number]
+                              );
+                              setEqModel(eq.model ?? "");
+                              setEqAddressable(eq.addressable);
+                              setEqIpAddress(eq.ipAddress ?? "");
+                              setEqMacAddress(eq.macAddress ?? "");
+                              setEqNotes(eq.notes ?? "");
+                              setEqModalOpen(true);
+                            }}
+                            aria-label={`Edit equipment ${eq.name}`}
+                            className="rounded p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </button>
+                        ) : null}
                         <button
                           type="button"
                           onClick={() => handleDeleteEquipment(eq.id, eq.name)}
@@ -1841,24 +1917,26 @@ export function SiteDetailClient({
                                     <Unplug className="h-3 w-3" />
                                   </button>
                                 ) : null}
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setModalError(null);
-                                    setEditingPort({
-                                      id: port.id,
-                                      name: port.name,
-                                      portType:
-                                        port.portType as (typeof portTypes)[number],
-                                      colorHex: port.colorHex ?? "",
-                                      equipmentName: eq.name,
-                                    });
-                                  }}
-                                  aria-label={`Edit port ${eq.name} ${port.name}`}
-                                  className="rounded p-1 text-slate-400 hover:bg-slate-200/70 hover:text-slate-700"
-                                >
-                                  <Pencil className="h-3 w-3" />
-                                </button>
+                                {!isPlanningMode || port.id < 0 ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setModalError(null);
+                                      setEditingPort({
+                                        id: port.id,
+                                        name: port.name,
+                                        portType:
+                                          port.portType as (typeof portTypes)[number],
+                                        colorHex: port.colorHex ?? "",
+                                        equipmentName: eq.name,
+                                      });
+                                    }}
+                                    aria-label={`Edit port ${eq.name} ${port.name}`}
+                                    className="rounded p-1 text-slate-400 hover:bg-slate-200/70 hover:text-slate-700"
+                                  >
+                                    <Pencil className="h-3 w-3" />
+                                  </button>
+                                ) : null}
                                 <button
                                   type="button"
                                   onClick={() =>

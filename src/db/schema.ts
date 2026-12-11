@@ -238,6 +238,56 @@ export const equipmentTemplates = mysqlTable(
   (table) => [uniqueIndex("equipment_templates_name_idx").on(table.name)]
 );
 
+export const scenarioOpTypes = [
+  "add_site",
+  "add_equipment",
+  "add_port",
+  "add_cable",
+  "add_strand",
+  "add_splice_box",
+  "add_splice",
+  "add_connection",
+  "remove_site",
+  "remove_equipment",
+  "remove_port",
+  "remove_cable",
+  "remove_strand",
+  "remove_splice_box",
+  "remove_splice",
+  "remove_connection",
+] as const;
+
+export type ScenarioOpType = (typeof scenarioOpTypes)[number];
+
+export const scenarios = mysqlTable(
+  "scenarios",
+  {
+    id: int("id").autoincrement().primaryKey(),
+    name: varchar("name", { length: 128 }).notNull(),
+    description: text("description"),
+    createdByUserId: int("created_by_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at").defaultNow().onUpdateNow().notNull(),
+  },
+  (table) => [uniqueIndex("scenarios_name_idx").on(table.name)]
+);
+
+export const scenarioChanges = mysqlTable("scenario_changes", {
+  id: int("id").autoincrement().primaryKey(),
+  scenarioId: int("scenario_id")
+    .notNull()
+    .references(() => scenarios.id, { onDelete: "cascade" }),
+  opType: mysqlEnum("op_type", scenarioOpTypes).notNull(),
+  targetId: int("target_id"),
+  payload: json("payload").$type<Record<string, unknown> | null>(),
+  createdByUserId: int("created_by_user_id").references(() => users.id, {
+    onDelete: "set null",
+  }),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
 export type User = typeof users.$inferSelect;
 export type Cluster = typeof clusters.$inferSelect;
 export type Site = typeof sites.$inferSelect;
@@ -249,3 +299,5 @@ export type CableStrand = typeof cableStrands.$inferSelect;
 export type SpliceBox = typeof spliceBoxes.$inferSelect;
 export type Splice = typeof splices.$inferSelect;
 export type Connection = typeof connections.$inferSelect;
+export type Scenario = typeof scenarios.$inferSelect;
+export type ScenarioChange = typeof scenarioChanges.$inferSelect;

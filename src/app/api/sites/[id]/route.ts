@@ -3,12 +3,20 @@ import { eq, or } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { cables, clusters, sites } from "@/db/schema";
+import { getActiveScenarioId } from "@/lib/active-scenario";
 import {
   handleRouteError,
   jsonError,
-  parseId,
+  parseEntityId,
   requireApiSession,
+  requireCurrentUser,
 } from "@/lib/api-helpers";
+import {
+  deletePlannedChangeCascade,
+  loadProjectedContext,
+  recordScenarioRemoval,
+  updatePlannedChangePayload,
+} from "@/lib/scenario-db";
 import { deleteSiteWithDependencies, loadSiteDetail } from "@/lib/topology-db";
 import { validateSiteClusterMove } from "@/lib/topology-rules";
 
@@ -22,16 +30,17 @@ const updateSiteSchema = z.object({
 });
 
 export async function GET(
-  _req: NextRequest,
+  req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
   const auth = await requireApiSession();
   if ("error" in auth) return auth.error;
 
-  const id = parseId((await context.params).id);
+  const scenarioId = await getActiveScenarioId(req);
+  const id = parseEntityId((await context.params).id, scenarioId !== null);
   if (!id) return jsonError("Invalid site id", 400);
 
-  const detail = await loadSiteDetail(id);
+  const detail = await loadSiteDetail(id, scenarioId);
   if (!detail) return jsonError("Site not found", 404);
 
   return NextResponse.json(detail);
@@ -41,14 +50,86 @@ export async function PATCH(
   req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
-  const auth = await requireApiSession();
-  if ("error" in auth) return auth.error;
+  const current = await requireCurrentUser();
+  if ("error" in current) return current.error;
 
-  const id = parseId((await context.params).id);
+  const scenarioId = await getActiveScenarioId(req);
+  const id = parseEntityId((await context.params).id, scenarioId !== null);
   if (!id) return jsonError("Invalid site id", 400);
 
   try {
     const body = updateSiteSchema.parse(await req.json());
+
+    if (scenarioId !== null) {
+      if (id > 0) {
+        return jsonError(
+          "Existing live sites cannot be edited in Planning Mode. Switch to Current (Live) to edit live details, or plan a removal.",
+          409
+        );
+      }
+
+      const { projected } = await loadProjectedContext(scenarioId);
+      const existingPlanned = projected.sites.find((s) => s.id === id);
+      if (!existingPlanned) return jsonError("Planned site not found", 404);
+
+      if (
+        body.name !== undefined &&
+        projected.sites.some(
+          (s) => s.id !== id && s.name.toLowerCase() === body.name!.toLowerCase()
+        )
+      ) {
+        return jsonError("A site with that name already exists.", 409);
+      }
+
+      if (body.clusterId !== undefined && body.clusterId !== existingPlanned.clusterId) {
+        const [targetCluster] = await db
+          .select({ id: clusters.id })
+          .from(clusters)
+          .where(eq(clusters.id, body.clusterId))
+          .limit(1);
+        if (!targetCluster) return jsonError("Cluster not found", 404);
+
+        const sitesById = new Map(
+          projected.sites.map((s) => [s.id, { id: s.id, name: s.name, clusterId: s.clusterId }])
+        );
+        const touchingCables = projected.cables.filter(
+          (c) => c.siteAId === id || c.siteBId === id
+        );
+        const moveErr = validateSiteClusterMove(
+          id,
+          body.clusterId,
+          touchingCables,
+          sitesById
+        );
+        if (moveErr) return jsonError(moveErr, 409);
+      }
+
+      const updated = await updatePlannedChangePayload(
+        scenarioId,
+        id,
+        "add_site",
+        (prev) => ({
+          ...prev,
+          ...(body.name !== undefined ? { name: body.name } : {}),
+          ...(body.address !== undefined ? { address: body.address || null } : {}),
+          ...(body.notes !== undefined ? { notes: body.notes || null } : {}),
+          ...(body.clusterId !== undefined && body.clusterId !== existingPlanned.clusterId
+            ? {
+                clusterId: body.clusterId,
+                mapX: body.mapX !== undefined ? body.mapX : null,
+                mapY: body.mapY !== undefined ? body.mapY : null,
+              }
+            : {
+                ...(body.mapX !== undefined ? { mapX: body.mapX } : {}),
+                ...(body.mapY !== undefined ? { mapY: body.mapY } : {}),
+              }),
+        }),
+        current.user.id
+      );
+      if (!updated) return jsonError("Planned site not found", 404);
+      return NextResponse.json({ site: { id, ...updated.payload } });
+    }
+
     const [existingSite] = await db
       .select()
       .from(sites)
@@ -118,16 +199,33 @@ export async function PATCH(
 }
 
 export async function DELETE(
-  _req: NextRequest,
+  req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
-  const auth = await requireApiSession();
-  if ("error" in auth) return auth.error;
+  const current = await requireCurrentUser();
+  if ("error" in current) return current.error;
 
-  const id = parseId((await context.params).id);
+  const scenarioId = await getActiveScenarioId(req);
+  const id = parseEntityId((await context.params).id, scenarioId !== null);
   if (!id) return jsonError("Invalid site id", 400);
 
   try {
+    if (scenarioId !== null) {
+      if (id < 0) {
+        const deleted = await deletePlannedChangeCascade(scenarioId, id);
+        if (deleted.length === 0) return jsonError("Planned site not found", 404);
+        return NextResponse.json({ ok: true });
+      }
+      const [existing] = await db
+        .select({ id: sites.id })
+        .from(sites)
+        .where(eq(sites.id, id))
+        .limit(1);
+      if (!existing) return jsonError("Site not found", 404);
+      await recordScenarioRemoval(scenarioId, "remove_site", id, current.user.id);
+      return NextResponse.json({ ok: true });
+    }
+
     const deleted = await deleteSiteWithDependencies(id);
     if (!deleted) return jsonError("Site not found", 404);
     return NextResponse.json({ ok: true });

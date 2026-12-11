@@ -18,6 +18,7 @@ interface CableRow {
   siteAName: string;
   siteBName: string | null;
   notes: string | null;
+  changeStatus?: "added";
   strands: Array<{
     id: number;
     label: string;
@@ -40,10 +41,12 @@ export function CablesClient({
   initialCables,
   sites,
   initialHighlightCableId = null,
+  isPlanningMode = false,
 }: {
   initialCables: CableRow[];
   sites: SiteOption[];
   initialHighlightCableId?: number | null;
+  isPlanningMode?: boolean;
 }) {
   const router = useRouter();
   const [cables, setCables] = useState(initialCables);
@@ -392,7 +395,14 @@ export function CablesClient({
                     scope="row"
                     className="px-4 py-3 font-mono font-bold text-slate-900"
                   >
-                    {cable.name}
+                    <span className="inline-flex items-center gap-1.5">
+                      <span>{cable.name}</span>
+                      {cable.changeStatus === "added" ? (
+                        <span className="rounded-full bg-emerald-100 px-2 py-0.5 font-sans text-[10px] font-bold text-emerald-800">
+                          Planned
+                        </span>
+                      ) : null}
+                    </span>
                   </th>
                   <td className="px-4 py-3">
                     <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
@@ -449,14 +459,16 @@ export function CablesClient({
                   </td>
                   <td className="px-4 py-3 text-right">
                     <div className="inline-flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => openEdit(cable)}
-                        aria-label={`Edit cable ${cable.name}`}
-                        className="rounded p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-                      >
-                        <Pencil className="h-4 w-4" />
-                      </button>
+                      {!isPlanningMode || cable.id < 0 ? (
+                        <button
+                          type="button"
+                          onClick={() => openEdit(cable)}
+                          aria-label={`Edit cable ${cable.name}`}
+                          className="rounded p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                        >
+                          <Pencil className="h-4 w-4" />
+                        </button>
+                      ) : null}
                       <button
                         type="button"
                         onClick={() => handleDelete(cable)}

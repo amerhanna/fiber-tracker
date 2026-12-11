@@ -2,9 +2,9 @@
 
 Fiber Tracker is a full-stack ISP fiber-optic network, splice-box, and equipment port management application built with Next.js (App Router), React, TypeScript, Tailwind CSS, and Drizzle ORM backed by MySQL. It models clusters, sites, multi-strand cables, fusion splices, equipment ports, and end-to-end optical/copper trace paths behind cookie-based operator authentication.
 
-> **Doc Version:** 1.2.2
-> **Last Updated:** 2026-12-11 01:26 (+02:00)
-> **Architecture Hash:** `sha256:6a508fa2be36a5b0`
+> **Doc Version:** 1.3.1
+> **Last Updated:** 2026-12-11 10:38 (+02:00)
+> **Architecture Hash:** `sha256:0453cf874d1be895`
 ## Documentation Versioning
 
 This document carries a content-based fingerprint so staleness can be verified without relying on commit hashes.
@@ -32,9 +32,9 @@ This document carries a content-based fingerprint so staleness can be verified w
 
 - [**`src/`**](src): Application source code, organized into Next.js routes, UI components, database layer, and domain logic.
   - [**`src/app/`**](src/app): Next.js App Router entry points, global styles ([globals.css](src/app/globals.css)), [login/](src/app/login/page.tsx), authenticated [**`(dashboard)/`**](src/app/(dashboard)) pages, and REST [**`api/`**](src/app/api) route handlers.
-  - [**`src/components/`**](src/components): Client UI components (`*Client.tsx` page controllers), shared shell ([AppShell.tsx](src/components/AppShell.tsx)), topology visualizations ([SiteDiagram.tsx](src/components/SiteDiagram.tsx), [TraceModal.tsx](src/components/TraceModal.tsx)), and primitives ([ModalDialog.tsx](src/components/ModalDialog.tsx), [FiberBadge.tsx](src/components/FiberBadge.tsx), [PortIcon.tsx](src/components/PortIcon.tsx), [PortBuilder.tsx](src/components/PortBuilder.tsx)).
+  - [**`src/components/`**](src/components): Client UI components (`*Client.tsx` page controllers), shared shell ([AppShell.tsx](src/components/AppShell.tsx) with workspace mode switcher & planning banner), expansion planner ([ScenariosClient.tsx](src/components/ScenariosClient.tsx)), topology visualizations ([SiteDiagram.tsx](src/components/SiteDiagram.tsx), [TraceModal.tsx](src/components/TraceModal.tsx)), and primitives ([ModalDialog.tsx](src/components/ModalDialog.tsx), [FiberBadge.tsx](src/components/FiberBadge.tsx), [PortIcon.tsx](src/components/PortIcon.tsx), [PortBuilder.tsx](src/components/PortBuilder.tsx)).
   - [**`src/db/`**](src/db): MySQL pool & Drizzle instance ([index.ts](src/db/index.ts)), relational schema ([schema.ts](src/db/schema.ts)), database creation ([setup.ts](src/db/setup.ts)), starter seed ([seed.ts](src/db/seed.ts)), default device templates ([default-templates.ts](src/db/default-templates.ts)), and non-destructive upgrade & test-cluster seed script ([migrate-patch.ts](src/db/migrate-patch.ts)).
-  - [**`src/lib/`**](src/lib): Pure domain rules & graph tracer ([topology-rules.ts](src/lib/topology-rules.ts)), user permission rules ([user-rules.ts](src/lib/user-rules.ts)), DB loaders & cascading deletes ([topology-db.ts](src/lib/topology-db.ts)), auth helpers ([auth.ts](src/lib/auth.ts)), API response helpers ([api-helpers.ts](src/lib/api-helpers.ts)), TIA-598 color/label helpers ([colors.ts](src/lib/colors.ts)), and unit tests ([`__tests__/`](src/lib/__tests__/topology-rules.test.ts)).
+  - [**`src/lib/`**](src/lib): Pure domain rules & graph tracer ([topology-rules.ts](src/lib/topology-rules.ts)), pure expansion scenario projection & conflict rules ([scenario-rules.ts](src/lib/scenario-rules.ts)), user permission rules ([user-rules.ts](src/lib/user-rules.ts)), DB loaders & cascading deletes ([topology-db.ts](src/lib/topology-db.ts), [scenario-db.ts](src/lib/scenario-db.ts)), active scenario cookie/query helper ([active-scenario.ts](src/lib/active-scenario.ts)), auth helpers ([auth.ts](src/lib/auth.ts)), API response helpers ([api-helpers.ts](src/lib/api-helpers.ts)), TIA-598 color/label helpers ([colors.ts](src/lib/colors.ts)), and unit tests ([`__tests__/`](src/lib/__tests__/topology-rules.test.ts)).
 - [**`public/`**](public): Static SVG assets served from `/`.
 - [**`scripts/`**](scripts): Tooling scripts, including [project_docs.py](scripts/project_docs.py) for documentation hashing and staleness checks.
 - **Root files**: [package.json](package.json), [drizzle.config.ts](drizzle.config.ts), [next.config.ts](next.config.ts), [eslint.config.mjs](eslint.config.mjs), [tsconfig.json](tsconfig.json), [Dockerfile](Dockerfile), [.env.example](.env.example), [.project-docs.json](.project-docs.json), [AGENTS.md](AGENTS.md).
@@ -49,6 +49,7 @@ The relational schema in [schema.ts](src/db/schema.ts) models a hierarchical ISP
 - **Splice Boxes & Splices**: `splice_boxes` live at a site and hold `splices` linking two `cable_strands`. Splicing a `pigtail` strand to a non-pigtail fiber automatically syncs the pigtail strand's `label` and `colorHex` in `POST /api/splices` ([splices/route.ts](src/app/api/splices/route.ts)).
 - **Equipment, Ports & Templates**: `equipment` at a site contains ordered `equipment_ports` (with `addressable` devices supporting optional `ipAddress` and `macAddress` fields, unlike non-addressable passive/blind devices). Reusable presets live in `equipment_templates` (seeded by [default-templates.ts](src/db/default-templates.ts)) with an `addressable` flag.
 - **Connections**: Links a site's `portAId` to a `kind` target: `strand` (`strandId`), `cable` (`cableId`), `port` (`portBId` on equipment in the same site), or `external` (`externalText`).
+- **Expansion Scenarios (Current vs. Planned)**: `scenarios` and `scenario_changes` store delta operations (`add_*` and `remove_*`, attributed via `createdByUserId`) on top of the live database. Planned additions use negative virtual IDs (`-change.id`) while live entities use positive IDs (`> 0`). Pure functions in [scenario-rules.ts](src/lib/scenario-rules.ts) project `Live + Additions - Removals` into `TopologyGraph`, compute BOM diffs, and validate conflicts; [scenario-db.ts](src/lib/scenario-db.ts) provides scenario cloning and atomic `effectuateScenario()` execution (applying removals and additions to Live and deleting the scenario). Active workspace mode is resolved via the `ft_scenario` cookie or `?scenario=` query parameter ([active-scenario.ts](src/lib/active-scenario.ts)).
 
 ### Graph Tracing & Validation Boundary
 All topology invariants and path-tracing algorithms live as pure TypeScript functions in [topology-rules.ts](src/lib/topology-rules.ts) with zero database imports, while Drizzle queries and aggregations live in [topology-db.ts](src/lib/topology-db.ts):
@@ -63,7 +64,7 @@ All topology invariants and path-tracing algorithms live as pure TypeScript func
 
 ## Conventions & Boundaries
 
-- **Pure domain rules vs. DB layer**: Keep validation and graph traversal pure in [topology-rules.ts](src/lib/topology-rules.ts) and [user-rules.ts](src/lib/user-rules.ts) so Vitest tests ([topology-rules.test.ts](src/lib/__tests__/topology-rules.test.ts), [user-rules.test.ts](src/lib/__tests__/user-rules.test.ts)) run without MySQL; keep SQL/Drizzle queries in [topology-db.ts](src/lib/topology-db.ts) and route handlers.
+- **Pure domain rules vs. DB layer**: Keep validation, graph traversal, and scenario projection pure in [topology-rules.ts](src/lib/topology-rules.ts), [scenario-rules.ts](src/lib/scenario-rules.ts), and [user-rules.ts](src/lib/user-rules.ts) so Vitest tests ([topology-rules.test.ts](src/lib/__tests__/topology-rules.test.ts), [scenario-rules.test.ts](src/lib/__tests__/scenario-rules.test.ts), [user-rules.test.ts](src/lib/__tests__/user-rules.test.ts)) run without MySQL; keep SQL/Drizzle queries in [topology-db.ts](src/lib/topology-db.ts), [scenario-db.ts](src/lib/scenario-db.ts), and route handlers.
 - **Path alias & linting**: Import project modules via `@/*` (`./src/*` in [tsconfig.json](tsconfig.json)). ESLint uses `eslint-config-next/core-web-vitals` and `eslint-config-next/typescript` ([eslint.config.mjs](eslint.config.mjs)).
 - **Dynamic rendering**: All authenticated `(dashboard)` pages export `export const dynamic = "force-dynamic"` so cookie auth and live MySQL data are never statically cached.
 - **Cable naming**: `(site_a_id, name)` is unique in MySQL so pigtail names can repeat across sites; `POST /api/cables` additionally enforces global name uniqueness for non-pigtail cables.

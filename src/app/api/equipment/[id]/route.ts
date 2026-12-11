@@ -3,12 +3,21 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { equipment, equipmentTypes } from "@/db/schema";
+import { getActiveScenarioId } from "@/lib/active-scenario";
 import {
   handleRouteError,
   jsonError,
-  parseId,
-  requireApiSession,
+  parseEntityId,
+  requireCurrentUser,
 } from "@/lib/api-helpers";
+import {
+  deletePlannedChangeCascade,
+  loadProjectedContext,
+  recordScenarioRemoval,
+  updatePlannedChangePayload,
+} from "@/lib/scenario-db";
+
+const nonZeroInt = z.number().int().refine((n) => n !== 0);
 
 const updateEquipmentSchema = z.object({
   name: z.string().trim().min(1).max(128).optional(),
@@ -17,17 +26,18 @@ const updateEquipmentSchema = z.object({
   ipAddress: z.string().trim().max(64).optional().nullable(),
   macAddress: z.string().trim().max(32).optional().nullable(),
   notes: z.string().trim().max(2000).optional().nullable(),
-  siteId: z.number().int().positive().optional(),
+  siteId: nonZeroInt.optional(),
 });
 
 export async function PATCH(
   req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
-  const auth = await requireApiSession();
-  if ("error" in auth) return auth.error;
+  const current = await requireCurrentUser();
+  if ("error" in current) return current.error;
 
-  const id = parseId((await context.params).id);
+  const scenarioId = await getActiveScenarioId(req);
+  const id = parseEntityId((await context.params).id, scenarioId !== null);
   if (!id) return jsonError("Invalid equipment id", 400);
 
   try {
@@ -39,6 +49,75 @@ export async function PATCH(
     if (!existing) return jsonError("Equipment not found", 404);
 
     const body = updateEquipmentSchema.parse(await req.json());
+
+    if (scenarioId !== null) {
+      if (id > 0) {
+        return jsonError(
+          "Existing live equipment cannot be edited in Planning Mode. Switch to Current (Live) to edit live details, or plan a removal.",
+          409
+        );
+      }
+
+      const { projected } = await loadProjectedContext(scenarioId);
+      const existing = projected.equipment.find((e) => e.id === id);
+      if (!existing) return jsonError("Planned equipment not found", 404);
+
+      const nextSiteId = body.siteId ?? existing.siteId;
+      const nextName = body.name ?? existing.name;
+      if (!projected.sites.some((s) => s.id === nextSiteId)) {
+        return jsonError("Site not found", 404);
+      }
+      if (
+        projected.equipment.some(
+          (e) =>
+            e.id !== id &&
+            e.siteId === nextSiteId &&
+            e.name.toLowerCase() === nextName.toLowerCase()
+        )
+      ) {
+        return jsonError(
+          `Equipment named "${nextName}" already exists at this site.`,
+          409
+        );
+      }
+
+      const updated = await updatePlannedChangePayload(
+        scenarioId,
+        id,
+        "add_equipment",
+        (prev) => {
+          const nextAddr =
+            body.addressable !== undefined
+              ? body.addressable
+              : Boolean(prev.addressable);
+          return {
+            ...prev,
+            ...(body.name !== undefined ? { name: body.name } : {}),
+            ...(body.type !== undefined ? { type: body.type } : {}),
+            ...(body.model !== undefined ? { model: body.model || null } : {}),
+            addressable: nextAddr,
+            ipAddress: !nextAddr
+              ? null
+              : body.ipAddress !== undefined
+              ? body.ipAddress || null
+              : prev.ipAddress ?? null,
+            macAddress: !nextAddr
+              ? null
+              : body.macAddress !== undefined
+              ? body.macAddress || null
+              : prev.macAddress ?? null,
+            ...(body.notes !== undefined ? { notes: body.notes || null } : {}),
+            ...(body.siteId !== undefined ? { siteId: body.siteId } : {}),
+          };
+        },
+        current.user.id
+      );
+      if (!updated) return jsonError("Planned equipment not found", 404);
+      return NextResponse.json({ equipment: { id, ...updated.payload } });
+    }
+
+    if (body.siteId && body.siteId < 0) return jsonError("Invalid site id", 400);
+
     const updates: Partial<typeof equipment.$inferInsert> = {};
     if (body.name !== undefined) updates.name = body.name;
     if (body.type !== undefined) updates.type = body.type;
@@ -66,16 +145,38 @@ export async function PATCH(
 }
 
 export async function DELETE(
-  _req: NextRequest,
+  req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
-  const auth = await requireApiSession();
-  if ("error" in auth) return auth.error;
+  const current = await requireCurrentUser();
+  if ("error" in current) return current.error;
 
-  const id = parseId((await context.params).id);
+  const scenarioId = await getActiveScenarioId(req);
+  const id = parseEntityId((await context.params).id, scenarioId !== null);
   if (!id) return jsonError("Invalid equipment id", 400);
 
   try {
+    if (scenarioId !== null) {
+      if (id < 0) {
+        const deleted = await deletePlannedChangeCascade(scenarioId, id);
+        if (deleted.length === 0) return jsonError("Planned equipment not found", 404);
+        return NextResponse.json({ ok: true });
+      }
+      const [existing] = await db
+        .select({ id: equipment.id })
+        .from(equipment)
+        .where(eq(equipment.id, id))
+        .limit(1);
+      if (!existing) return jsonError("Equipment not found", 404);
+      await recordScenarioRemoval(
+        scenarioId,
+        "remove_equipment",
+        id,
+        current.user.id
+      );
+      return NextResponse.json({ ok: true });
+    }
+
     await db.delete(equipment).where(eq(equipment.id, id));
     return NextResponse.json({ ok: true });
   } catch (err) {
