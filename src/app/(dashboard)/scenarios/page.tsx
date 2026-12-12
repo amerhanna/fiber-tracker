@@ -1,3 +1,4 @@
+import { getActiveClusterId } from "@/lib/active-cluster";
 import { getActiveScenarioId } from "@/lib/active-scenario";
 import {
   loadAllScenariosSummary,
@@ -22,9 +23,10 @@ export default async function ScenariosPage({
   const sp = await searchParams;
   const parsedId = sp.id ? Number(sp.id) : null;
 
-  const [scenariosList, activeScenarioId] = await Promise.all([
+  const [scenariosList, activeScenarioId, activeClusterId] = await Promise.all([
     loadAllScenariosSummary(),
     getActiveScenarioId(),
+    getActiveClusterId(),
   ]);
 
   const initialSelectedId =
@@ -53,6 +55,7 @@ export default async function ScenariosPage({
 
   return (
     <ScenariosClient
+      key={`${activeScenarioId ?? "live"}:${activeClusterId ?? "all"}`}
       initialScenarios={scenariosList.map((s) => ({
         ...s,
         createdAt: s.createdAt.toISOString(),

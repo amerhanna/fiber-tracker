@@ -9,6 +9,7 @@ import {
   portTypes,
   sites,
 } from "@/db/schema";
+import { getActiveClusterId } from "@/lib/active-cluster";
 import { getActiveScenarioId } from "@/lib/active-scenario";
 import {
   handleRouteError,
@@ -101,7 +102,10 @@ export async function GET(req: NextRequest) {
   const auth = await requireApiSession();
   if ("error" in auth) return auth.error;
 
-  const scenarioId = await getActiveScenarioId(req);
+  const [scenarioId, clusterId] = await Promise.all([
+    getActiveScenarioId(req),
+    getActiveClusterId(req),
+  ]);
   const siteIdParam = req.nextUrl.searchParams.get("siteId");
   const filterSiteId =
     siteIdParam &&
@@ -110,7 +114,11 @@ export async function GET(req: NextRequest) {
       ? Number(siteIdParam)
       : undefined;
 
-  const equipmentList = await loadEquipmentInventory(filterSiteId, scenarioId);
+  const equipmentList = await loadEquipmentInventory(
+    filterSiteId,
+    scenarioId,
+    clusterId
+  );
   return NextResponse.json({ equipment: equipmentList });
 }
 

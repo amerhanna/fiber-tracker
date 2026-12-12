@@ -673,11 +673,20 @@ export async function loadSiteDetail(
 
 export async function loadEquipmentInventory(
   filterSiteId?: number,
-  scenarioId: number | null = null
+  scenarioId: number | null = null,
+  filterClusterId: number | null = null
 ) {
   const { projected } = await loadProjectedContext(scenarioId);
 
   const siteMap = new Map(projected.sites.map((s) => [s.id, s]));
+  const clusterSiteIds =
+    filterClusterId !== null
+      ? new Set(
+          projected.sites
+            .filter((s) => s.clusterId === filterClusterId)
+            .map((s) => s.id)
+        )
+      : null;
   const cableMap = new Map(projected.cables.map((c) => [c.id, c]));
   const strandMap = new Map(projected.strands.map((s) => [s.id, s]));
   const eqMap = new Map(projected.equipment.map((e) => [e.id, e]));
@@ -688,11 +697,12 @@ export async function loadEquipmentInventory(
     cableMap
   );
 
-  const filteredEq = (
-    filterSiteId
-      ? projected.equipment.filter((e) => e.siteId === filterSiteId)
-      : projected.equipment
-  )
+  const filteredEq = projected.equipment
+    .filter(
+      (e) =>
+        (!filterSiteId || e.siteId === filterSiteId) &&
+        (!clusterSiteIds || clusterSiteIds.has(e.siteId))
+    )
     .slice()
     .sort((a, b) => a.name.localeCompare(b.name));
 
@@ -726,11 +736,22 @@ export async function loadEquipmentInventory(
   }));
 }
 
-export async function loadCablesList(scenarioId: number | null = null) {
+export async function loadCablesList(
+  scenarioId: number | null = null,
+  filterClusterId: number | null = null
+) {
   const { projected, scenario } = await loadProjectedContext(scenarioId);
 
   const clusterMap = new Map(projected.clusters.map((c) => [c.id, c.name]));
   const siteMap = new Map(projected.sites.map((s) => [s.id, s.name]));
+  const clusterSiteIds =
+    filterClusterId !== null
+      ? new Set(
+          projected.sites
+            .filter((s) => s.clusterId === filterClusterId)
+            .map((s) => s.id)
+        )
+      : null;
   const cableMap = new Map(projected.cables.map((c) => [c.id, c]));
   const strandMap = new Map(projected.strands.map((s) => [s.id, s]));
   const pigtailPeerMap = buildPigtailPeerMap(
@@ -740,6 +761,7 @@ export async function loadCablesList(scenarioId: number | null = null) {
   );
 
   const rows = projected.cables
+    .filter((c) => !clusterSiteIds || clusterSiteIds.has(c.siteAId))
     .slice()
     .sort((a, b) => a.name.localeCompare(b.name))
     .map((c) => ({
@@ -767,6 +789,7 @@ export async function loadCablesList(scenarioId: number | null = null) {
     }));
 
   const sites = projected.sites
+    .filter((s) => filterClusterId === null || s.clusterId === filterClusterId)
     .slice()
     .sort((a, b) => a.name.localeCompare(b.name))
     .map((s) => ({
@@ -777,7 +800,7 @@ export async function loadCablesList(scenarioId: number | null = null) {
     }));
 
   const removedCables = projected.removedLiveRows.cables
-    .filter((c) => c.direct)
+    .filter((c) => c.direct && (!clusterSiteIds || clusterSiteIds.has(c.siteAId)))
     .map((c) => ({
       id: c.id,
       changeId: c.changeId,
@@ -799,11 +822,20 @@ export async function loadCablesList(scenarioId: number | null = null) {
 
 export async function loadSpliceBoxesList(
   filterSiteId?: number,
-  scenarioId: number | null = null
+  scenarioId: number | null = null,
+  filterClusterId: number | null = null
 ) {
   const { projected, scenario } = await loadProjectedContext(scenarioId);
 
   const siteMap = new Map(projected.sites.map((s) => [s.id, s.name]));
+  const clusterSiteIds =
+    filterClusterId !== null
+      ? new Set(
+          projected.sites
+            .filter((s) => s.clusterId === filterClusterId)
+            .map((s) => s.id)
+        )
+      : null;
   const strandMap = new Map(projected.strands.map((s) => [s.id, s]));
   const cableMap = new Map(projected.cables.map((c) => [c.id, c]));
   const pigtailPeerMap = buildPigtailPeerMap(
@@ -812,11 +844,12 @@ export async function loadSpliceBoxesList(
     cableMap
   );
 
-  const boxes = (
-    filterSiteId
-      ? projected.spliceBoxes.filter((b) => b.siteId === filterSiteId)
-      : projected.spliceBoxes
-  )
+  const boxes = projected.spliceBoxes
+    .filter(
+      (b) =>
+        (!filterSiteId || b.siteId === filterSiteId) &&
+        (!clusterSiteIds || clusterSiteIds.has(b.siteId))
+    )
     .slice()
     .sort((a, b) => a.name.localeCompare(b.name));
 
@@ -875,12 +908,13 @@ export async function loadSpliceBoxesList(
   }));
 
   const sites = projected.sites
+    .filter((s) => filterClusterId === null || s.clusterId === filterClusterId)
     .slice()
     .sort((a, b) => a.name.localeCompare(b.name))
     .map((s) => ({ id: s.id, name: s.name }));
 
   const removedBoxes = projected.removedLiveRows.spliceBoxes
-    .filter((b) => b.direct)
+    .filter((b) => b.direct && (!clusterSiteIds || clusterSiteIds.has(b.siteId)))
     .map((b) => ({
       id: b.id,
       changeId: b.changeId,

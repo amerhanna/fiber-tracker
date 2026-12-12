@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { sites, spliceBoxes } from "@/db/schema";
+import { getActiveClusterId } from "@/lib/active-cluster";
 import { getActiveScenarioId } from "@/lib/active-scenario";
 import {
   handleRouteError,
@@ -23,14 +24,17 @@ export async function GET(req: NextRequest) {
   const auth = await requireApiSession();
   if ("error" in auth) return auth.error;
 
-  const scenarioId = await getActiveScenarioId(req);
+  const [scenarioId, clusterId] = await Promise.all([
+    getActiveScenarioId(req),
+    getActiveClusterId(req),
+  ]);
   const siteIdParam = req.nextUrl.searchParams.get("siteId");
   const filterSiteId =
     siteIdParam && Number.isInteger(Number(siteIdParam)) && Number(siteIdParam) !== 0
       ? Number(siteIdParam)
       : undefined;
 
-  const data = await loadSpliceBoxesList(filterSiteId, scenarioId);
+  const data = await loadSpliceBoxesList(filterSiteId, scenarioId, clusterId);
   return NextResponse.json(data);
 }
 

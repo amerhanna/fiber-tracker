@@ -2,9 +2,9 @@
 
 Fiber Tracker is a full-stack ISP fiber-optic network, splice-box, and equipment port management application built with Next.js (App Router), React, TypeScript, Tailwind CSS, and Drizzle ORM backed by MySQL. It models clusters, sites, multi-strand cables, fusion splices, equipment ports, and end-to-end optical/copper trace paths behind cookie-based operator authentication.
 
-> **Doc Version:** 1.3.3
-> **Last Updated:** 2026-12-11 14:47 (+02:00)
-> **Architecture Hash:** `sha256:480fec7881d6d396`
+> **Doc Version:** 1.3.4
+> **Last Updated:** 2026-12-12 10:03 (+02:00)
+> **Architecture Hash:** `sha256:9ada3b5120e0a330`
 ## Documentation Versioning
 
 This document carries a content-based fingerprint so staleness can be verified without relying on commit hashes.
@@ -32,9 +32,9 @@ This document carries a content-based fingerprint so staleness can be verified w
 
 - [**`src/`**](src): Application source code, organized into Next.js routes, UI components, database layer, and domain logic.
   - [**`src/app/`**](src/app): Next.js App Router entry points, global styles ([globals.css](src/app/globals.css)), [login/](src/app/login/page.tsx), authenticated [**`(dashboard)/`**](src/app/(dashboard)) pages, and REST [**`api/`**](src/app/api) route handlers.
-  - [**`src/components/`**](src/components): Client UI components (`*Client.tsx` page controllers), shared shell ([AppShell.tsx](src/components/AppShell.tsx) with workspace mode switcher & planning banner), expansion planner ([ScenariosClient.tsx](src/components/ScenariosClient.tsx)), topology visualizations ([SiteDiagram.tsx](src/components/SiteDiagram.tsx), [TraceModal.tsx](src/components/TraceModal.tsx)), and primitives ([ModalDialog.tsx](src/components/ModalDialog.tsx), [FiberBadge.tsx](src/components/FiberBadge.tsx), [PortIcon.tsx](src/components/PortIcon.tsx), [PortBuilder.tsx](src/components/PortBuilder.tsx)).
+  - [**`src/components/`**](src/components): Client UI components (`*Client.tsx` page controllers), shared shell ([AppShell.tsx](src/components/AppShell.tsx) with Network/Management navigation groups, global cluster & scenario selectors, and planning banner), expansion planner ([ScenariosClient.tsx](src/components/ScenariosClient.tsx)), topology visualizations ([SiteDiagram.tsx](src/components/SiteDiagram.tsx), [TraceModal.tsx](src/components/TraceModal.tsx)), and primitives ([ModalDialog.tsx](src/components/ModalDialog.tsx), [FiberBadge.tsx](src/components/FiberBadge.tsx), [PortIcon.tsx](src/components/PortIcon.tsx), [PortBuilder.tsx](src/components/PortBuilder.tsx)).
   - [**`src/db/`**](src/db): MySQL pool & Drizzle instance ([index.ts](src/db/index.ts)), relational schema ([schema.ts](src/db/schema.ts)), database creation ([setup.ts](src/db/setup.ts)), starter seed ([seed.ts](src/db/seed.ts)), default device templates ([default-templates.ts](src/db/default-templates.ts)), and non-destructive upgrade & test-cluster seed script ([migrate-patch.ts](src/db/migrate-patch.ts)).
-  - [**`src/lib/`**](src/lib): Pure domain rules & graph tracer ([topology-rules.ts](src/lib/topology-rules.ts)), pure expansion scenario projection & conflict rules ([scenario-rules.ts](src/lib/scenario-rules.ts)), user permission rules ([user-rules.ts](src/lib/user-rules.ts)), DB loaders & cascading deletes ([topology-db.ts](src/lib/topology-db.ts), [scenario-db.ts](src/lib/scenario-db.ts)), active scenario cookie/query helper ([active-scenario.ts](src/lib/active-scenario.ts)), auth helpers ([auth.ts](src/lib/auth.ts)), API response helpers ([api-helpers.ts](src/lib/api-helpers.ts)), TIA-598 color/label helpers ([colors.ts](src/lib/colors.ts)), and unit tests ([`__tests__/`](src/lib/__tests__/topology-rules.test.ts)).
+  - [**`src/lib/`**](src/lib): Pure domain rules & graph tracer ([topology-rules.ts](src/lib/topology-rules.ts)), pure expansion scenario projection & conflict rules ([scenario-rules.ts](src/lib/scenario-rules.ts)), user permission rules ([user-rules.ts](src/lib/user-rules.ts)), DB loaders & cascading deletes ([topology-db.ts](src/lib/topology-db.ts), [scenario-db.ts](src/lib/scenario-db.ts)), active cluster & scenario cookie/query helpers ([active-cluster.ts](src/lib/active-cluster.ts), [active-scenario.ts](src/lib/active-scenario.ts)), auth helpers ([auth.ts](src/lib/auth.ts)), API response helpers ([api-helpers.ts](src/lib/api-helpers.ts)), TIA-598 color/label helpers ([colors.ts](src/lib/colors.ts)), and unit tests ([`__tests__/`](src/lib/__tests__/topology-rules.test.ts)).
 - [**`public/`**](public): Static SVG assets served from `/`.
 - [**`scripts/`**](scripts): Tooling scripts, including [project_docs.py](scripts/project_docs.py) for documentation hashing and staleness checks.
 - **Root files**: [package.json](package.json), [drizzle.config.ts](drizzle.config.ts), [next.config.ts](next.config.ts), [eslint.config.mjs](eslint.config.mjs), [tsconfig.json](tsconfig.json), [Dockerfile](Dockerfile), [.env.example](.env.example), [.project-docs.json](.project-docs.json), [AGENTS.md](AGENTS.md).
@@ -76,7 +76,7 @@ All topology invariants and path-tracing algorithms live as pure TypeScript func
 1. **Schema**: Add tables or enums in [schema.ts](src/db/schema.ts) (and non-destructive migration logic in [migrate-patch.ts](src/db/migrate-patch.ts) if upgrading existing DBs), then run `pnpm db:push`.
 2. **Domain & DB loaders**: Add pure validation/helpers in [topology-rules.ts](src/lib/topology-rules.ts) (with tests in [topology-rules.test.ts](src/lib/__tests__/topology-rules.test.ts)) and Drizzle queries in [topology-db.ts](src/lib/topology-db.ts).
 3. **API route**: Create `src/app/api/<resource>/route.ts` (and `[id]/route.ts`), guarding handlers with `requireApiSession()`, validating with `zod`, and returning errors via `handleRouteError`.
-4. **UI**: Add a `force-dynamic` server page under `src/app/(dashboard)/<route>/page.tsx`, a client component in `src/components/`, and register the link in `NAV_ITEMS` inside [AppShell.tsx](src/components/AppShell.tsx).
+4. **UI**: Add a `force-dynamic` server page under `src/app/(dashboard)/<route>/page.tsx`, a client component in `src/components/`, and register the link in `NETWORK_NAV_ITEMS` or `MANAGEMENT_NAV_ITEMS` inside [AppShell.tsx](src/components/AppShell.tsx).
 
 ### Adding a New Topology Rule or Trace Hop
 1. Implement and export the rule or hop logic in [topology-rules.ts](src/lib/topology-rules.ts).

@@ -31,6 +31,12 @@ export interface ShellScenarioSummary {
   conflictCount: number;
 }
 
+export interface ShellClusterSummary {
+  id: number;
+  name: string;
+  siteCount: number;
+}
+
 interface AppShellProps {
   user: {
     userId: number;
@@ -38,18 +44,23 @@ interface AppShellProps {
     displayName: string | null;
     isAdmin: boolean;
   };
+  clusters: ShellClusterSummary[];
+  activeClusterId: number | null;
   scenarios: ShellScenarioSummary[];
   activeScenarioId: number | null;
   children: React.ReactNode;
 }
 
-const NAV_ITEMS = [
+const NETWORK_NAV_ITEMS = [
   { href: "/", label: "Sites & Map", icon: MapPin },
   { href: "/scenarios", label: "Expansion Plans", icon: GitBranch },
   { href: "/strands", label: "Strand View", icon: Route },
   { href: "/cables", label: "Cables & Fibers", icon: Cable },
   { href: "/splice-boxes", label: "Splice Boxes", icon: GitFork },
   { href: "/equipment", label: "Equipment & Ports", icon: Cpu },
+];
+
+const MANAGEMENT_NAV_ITEMS = [
   { href: "/device-types", label: "Device Types", icon: Layers },
   { href: "/users", label: "Users", icon: Users },
   { href: "/account", label: "My Account", icon: UserCog },
@@ -57,6 +68,8 @@ const NAV_ITEMS = [
 
 export function AppShell({
   user,
+  clusters,
+  activeClusterId,
   scenarios,
   activeScenarioId,
   children,
@@ -76,6 +89,8 @@ export function AppShell({
   const [applying, setApplying] = useState(false);
   const [applyError, setApplyError] = useState<string | null>(null);
 
+  const activeCluster =
+    clusters.find((c) => c.id === activeClusterId) ?? null;
   const activeScenario =
     scenarios.find((s) => s.id === activeScenarioId) ?? null;
 
@@ -83,6 +98,22 @@ export function AppShell({
     await fetch("/api/auth/logout", { method: "POST" });
     router.push("/login");
     router.refresh();
+  }
+
+  async function switchCluster(nextId: number | null) {
+    setSwitching(true);
+    try {
+      const res = await fetch("/api/clusters/active", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ clusterId: nextId }),
+      });
+      if (res.ok) {
+        router.refresh();
+      }
+    } finally {
+      setSwitching(false);
+    }
   }
 
   async function switchScenario(nextId: number | null) {
@@ -189,81 +220,123 @@ export function AppShell({
           </Link>
         </div>
 
-        {/* Workspace Mode Switcher */}
-        <div className="border-b border-slate-200 bg-slate-50/70 px-3 py-3 space-y-2">
-          <div className="flex items-center justify-between">
+        {/* Cluster & Workspace Mode Switchers */}
+        <div className="border-b border-slate-200 bg-slate-50/70 px-3 py-3 space-y-3">
+          <div className="space-y-1.5">
             <label
-              htmlFor="workspace-scenario-select"
-              className="text-[11px] font-semibold uppercase tracking-wider text-slate-500"
+              htmlFor="workspace-cluster-select"
+              className="block text-[11px] font-semibold uppercase tracking-wider text-slate-500"
             >
-              Network State
+              Cluster
             </label>
-            <button
-              type="button"
-              onClick={() => {
-                setPlanError(null);
-                setNewPlanOpen(true);
+            <select
+              id="workspace-cluster-select"
+              disabled={switching}
+              value={activeCluster ? String(activeCluster.id) : "all"}
+              onChange={(e) => {
+                const val = e.target.value;
+                void switchCluster(val === "all" ? null : Number(val));
               }}
-              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-50"
+              className={`w-full rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                activeCluster
+                  ? "border-indigo-400 bg-indigo-50 text-indigo-900"
+                  : "border-slate-300 bg-white text-slate-800"
+              }`}
             >
-              <Plus className="h-3 w-3" />
-              New Plan
-            </button>
+              <option value="all">All Clusters</option>
+              {clusters.map((cl) => (
+                <option key={cl.id} value={String(cl.id)}>
+                  {cl.name} ({cl.siteCount})
+                </option>
+              ))}
+            </select>
           </div>
-          <select
-            id="workspace-scenario-select"
-            disabled={switching}
-            value={activeScenario ? String(activeScenario.id) : "live"}
-            onChange={(e) => {
-              const val = e.target.value;
-              void switchScenario(val === "live" ? null : Number(val));
-            }}
-            className={`w-full rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
-              activeScenario
-                ? "border-amber-400 bg-amber-50 text-amber-900"
-                : "border-slate-300 bg-white text-slate-800"
-            }`}
-          >
-            <option value="live">Current Network (Live)</option>
-            {scenarios.map((sc) => (
-              <option key={sc.id} value={String(sc.id)}>
-                Plan: {sc.name} (+{sc.additionCount} / -{sc.removalCount})
-              </option>
-            ))}
-          </select>
+
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <label
+                htmlFor="workspace-scenario-select"
+                className="text-[11px] font-semibold uppercase tracking-wider text-slate-500"
+              >
+                Network State
+              </label>
+              <button
+                type="button"
+                onClick={() => {
+                  setPlanError(null);
+                  setNewPlanOpen(true);
+                }}
+                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-50"
+              >
+                <Plus className="h-3 w-3" />
+                New Plan
+              </button>
+            </div>
+            <select
+              id="workspace-scenario-select"
+              disabled={switching}
+              value={activeScenario ? String(activeScenario.id) : "live"}
+              onChange={(e) => {
+                const val = e.target.value;
+                void switchScenario(val === "live" ? null : Number(val));
+              }}
+              className={`w-full rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                activeScenario
+                  ? "border-amber-400 bg-amber-50 text-amber-900"
+                  : "border-slate-300 bg-white text-slate-800"
+              }`}
+            >
+              <option value="live">Current Network (Live)</option>
+              {scenarios.map((sc) => (
+                <option key={sc.id} value={String(sc.id)}>
+                  Plan: {sc.name} (+{sc.additionCount} / -{sc.removalCount})
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
 
         <nav
           aria-label="Primary"
-          className="flex md:flex-col gap-1 overflow-x-auto p-3 flex-1"
+          className="flex md:flex-col gap-3 overflow-x-auto p-3 flex-1"
         >
-          {NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const active =
-              item.href === "/"
-                ? pathname === "/" || pathname.startsWith("/sites/")
-                : pathname.startsWith(item.href);
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                aria-current={active ? "page" : undefined}
-                className={`flex items-center gap-2.5 whitespace-nowrap rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
-                  active
-                    ? "bg-blue-50 text-blue-700 border border-blue-200"
-                    : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 border border-transparent"
-                }`}
-              >
-                <Icon className="h-4 w-4 shrink-0" />
-                <span>{item.label}</span>
-                {item.href === "/scenarios" && scenarios.length > 0 ? (
-                  <span className="ml-auto rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700">
-                    {scenarios.length}
-                  </span>
-                ) : null}
-              </Link>
-            );
-          })}
+          {[
+            { label: "Network", items: NETWORK_NAV_ITEMS },
+            { label: "Management", items: MANAGEMENT_NAV_ITEMS },
+          ].map((group) => (
+            <div key={group.label} className="flex md:flex-col gap-1 shrink-0">
+              <div className="hidden md:block px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                {group.label}
+              </div>
+              {group.items.map((item) => {
+                const Icon = item.icon;
+                const active =
+                  item.href === "/"
+                    ? pathname === "/" || pathname.startsWith("/sites/")
+                    : pathname.startsWith(item.href);
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    aria-current={active ? "page" : undefined}
+                    className={`flex items-center gap-2.5 whitespace-nowrap rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
+                      active
+                        ? "bg-blue-50 text-blue-700 border border-blue-200"
+                        : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 border border-transparent"
+                    }`}
+                  >
+                    <Icon className="h-4 w-4 shrink-0" />
+                    <span>{item.label}</span>
+                    {item.href === "/scenarios" && scenarios.length > 0 ? (
+                      <span className="ml-auto rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700">
+                        {scenarios.length}
+                      </span>
+                    ) : null}
+                  </Link>
+                );
+              })}
+            </div>
+          ))}
         </nav>
 
         <div className="border-t border-slate-200 p-3 flex items-center justify-between gap-2">

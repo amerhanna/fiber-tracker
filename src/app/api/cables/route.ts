@@ -3,6 +3,7 @@ import { asc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { cableCategories, cables, cableStrands, sites } from "@/db/schema";
+import { getActiveClusterId } from "@/lib/active-cluster";
 import { getActiveScenarioId } from "@/lib/active-scenario";
 import { guessFiberColorHex, TIA_598_COLORS } from "@/lib/colors";
 import {
@@ -61,8 +62,11 @@ export async function GET(req: NextRequest) {
   const auth = await requireApiSession();
   if ("error" in auth) return auth.error;
 
-  const scenarioId = await getActiveScenarioId(req);
-  const data = await loadCablesList(scenarioId);
+  const [scenarioId, clusterId] = await Promise.all([
+    getActiveScenarioId(req),
+    getActiveClusterId(req),
+  ]);
+  const data = await loadCablesList(scenarioId, clusterId);
   return NextResponse.json(data);
 }
 

@@ -148,7 +148,7 @@ export function SitesOverviewClient({
       ) {
         return initialClusterId;
       }
-      return initialData.clusters[0]?.id ?? null;
+      return null;
     }
   );
 
@@ -199,20 +199,11 @@ export function SitesOverviewClient({
   } | null>(null);
 
   const activeCluster =
-    data.clusters.find((c) => c.id === selectedClusterId) ??
-    data.clusters[0] ??
-    null;
+    selectedClusterId !== null
+      ? data.clusters.find((c) => c.id === selectedClusterId) ?? null
+      : null;
 
-  function selectCluster(clusterId: number) {
-    setSelectedClusterId(clusterId);
-    setDraftPositions({});
-    draftPositionsRef.current = {};
-    setDirtyPositions(false);
-    setPositionStatus(null);
-    if (typeof window !== "undefined") {
-      window.history.replaceState(null, "", `/?cluster=${clusterId}`);
-    }
-  }
+  const mapCluster = activeCluster ?? data.clusters[0] ?? null;
 
   async function refresh(preferClusterId?: number | null) {
     const res = await fetch(`/api/sites${scenarioQuery}`);
@@ -220,11 +211,11 @@ export function SitesOverviewClient({
       const next: NetworkOverviewData = await res.json();
       setData(next);
       setSelectedClusterId((prev) => {
-        const candidate = preferClusterId ?? prev;
+        const candidate = preferClusterId !== undefined ? preferClusterId : prev;
         if (candidate && next.clusters.some((c) => c.id === candidate)) {
           return candidate;
         }
-        return next.clusters[0]?.id ?? null;
+        return null;
       });
       router.refresh();
     }
@@ -355,8 +346,12 @@ export function SitesOverviewClient({
       }
       setClusterModalOpen(false);
       const nextId = json.cluster?.id ?? activeCluster?.id ?? null;
-      if (nextId && typeof window !== "undefined") {
-        window.history.replaceState(null, "", `/?cluster=${nextId}`);
+      if (!editingCluster && nextId) {
+        await fetch("/api/clusters/active", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ clusterId: nextId }),
+        });
       }
       await refresh(nextId);
     } finally {
@@ -380,14 +375,24 @@ export function SitesOverviewClient({
       alert(json.error || "Failed to delete cluster");
       return;
     }
+    await fetch("/api/clusters/active", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ clusterId: null }),
+    });
     await refresh(null);
   }
 
-  // Filter sites to the active cluster only
+  // Filter sites to the active cluster, or show all sites when "All Clusters" is active
   const clusterSites = useMemo(() => {
-    if (!activeCluster) return [];
+    if (!activeCluster) return data.sites;
     return data.sites.filter((s) => s.clusterId === activeCluster.id);
   }, [data.sites, activeCluster]);
+
+  const mapSites = useMemo(() => {
+    if (!mapCluster) return [];
+    return data.sites.filter((s) => s.clusterId === mapCluster.id);
+  }, [data.sites, mapCluster]);
 
   const filteredSites = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -399,9 +404,9 @@ export function SitesOverviewClient({
     );
   }, [clusterSites, query]);
 
-  const clusterSiteIds = useMemo(
-    () => new Set(clusterSites.map((s) => s.id)),
-    [clusterSites]
+  const mapSiteIds = useMemo(
+    () => new Set(mapSites.map((s) => s.id)),
+    [mapSites]
   );
 
   const interSiteCables = useMemo(
@@ -410,10 +415,10 @@ export function SitesOverviewClient({
         (c) =>
           !c.isIntraSite &&
           c.siteBId &&
-          clusterSiteIds.has(c.siteAId) &&
-          clusterSiteIds.has(c.siteBId)
+          mapSiteIds.has(c.siteAId) &&
+          mapSiteIds.has(c.siteBId)
       ),
-    [data.cables, clusterSiteIds]
+    [data.cables, mapSiteIds]
   );
 
   const removedInterSiteCables = useMemo(
@@ -422,24 +427,24 @@ export function SitesOverviewClient({
         (c) =>
           !c.isIntraSite &&
           c.siteBId &&
-          clusterSiteIds.has(c.siteAId) &&
-          clusterSiteIds.has(c.siteBId)
+          mapSiteIds.has(c.siteAId) &&
+          mapSiteIds.has(c.siteBId)
       ),
-    [data.removedCables, clusterSiteIds]
+    [data.removedCables, mapSiteIds]
   );
 
   const removedClusterSites = useMemo(
     () =>
-      activeCluster
-        ? (data.removedSites ?? []).filter((s) => s.clusterId === activeCluster.id)
+      mapCluster
+        ? (data.removedSites ?? []).filter((s) => s.clusterId === mapCluster.id)
         : [],
-    [data.removedSites, activeCluster]
+    [data.removedSites, mapCluster]
   );
 
   // Merge saved DB coordinates, circular fallback, and active drag drafts
   const sitePos = useMemo(() => {
     const map = new Map<number, { x: number; y: number }>();
-    clusterSites.forEach((site, idx) => {
+    mapSites.forEach((site, idx) => {
       const draft = draftPositions[site.id];
       if (draft) {
         map.set(site.id, draft);
@@ -449,11 +454,11 @@ export function SitesOverviewClient({
           y: clampY(site.mapY),
         });
       } else {
-        map.set(site.id, defaultCircularPos(idx, clusterSites.length));
+        map.set(site.id, defaultCircularPos(idx, mapSites.length));
       }
     });
     return map;
-  }, [clusterSites, draftPositions]);
+  }, [mapSites, draftPositions]);
 
   // Group cables sharing identical endpoint pairs so multiple trunks fan out cleanly
   const cableCurves = useMemo(() => {
@@ -560,11 +565,11 @@ export function SitesOverviewClient({
     positionsMap: Record<number, { x: number; y: number }>,
     resetAll = false
   ) {
-    if (!activeCluster || clusterSites.length === 0) return;
+    if (!mapCluster || mapSites.length === 0) return;
     setSavingPositions(true);
     setPositionStatus(null);
     try {
-      const payload = clusterSites.map((site) => {
+      const payload = mapSites.map((site) => {
         if (resetAll) {
           return { siteId: site.id, mapX: null, mapY: null };
         }
@@ -577,7 +582,7 @@ export function SitesOverviewClient({
       });
 
       const res = await fetch(
-        `/api/clusters/${activeCluster.id}/positions${scenarioQuery}`,
+        `/api/clusters/${mapCluster.id}/positions${scenarioQuery}`,
         {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
@@ -720,56 +725,26 @@ export function SitesOverviewClient({
         </div>
       </div>
 
-      {/* Cluster Switcher Bar */}
-      <section className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-xs">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div
-            role="tablist"
-            aria-label="Network clusters"
-            className="flex flex-wrap items-center gap-2"
-          >
-            {data.clusters.map((cluster) => {
-              const active = activeCluster?.id === cluster.id;
-              return (
-                <button
-                  key={cluster.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => selectCluster(cluster.id)}
-                  className={`inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-sm font-medium transition-colors ${
-                    active
-                      ? "border-indigo-600 bg-indigo-50 text-indigo-800 shadow-2xs"
-                      : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900"
-                  }`}
-                >
-                  <FolderKanban
-                    className={`h-3.5 w-3.5 ${
-                      active ? "text-indigo-600" : "text-slate-400"
-                    }`}
-                  />
-                  <span>{cluster.name}</span>
-                  <span
-                    className={`rounded-full px-1.5 py-0.5 text-[11px] font-semibold ${
-                      active
-                        ? "bg-indigo-100 text-indigo-800"
-                        : "bg-slate-100 text-slate-600"
-                    }`}
-                  >
-                    {cluster.siteCount}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-
-          {activeCluster ? (
-            <div className="flex items-center gap-1.5 text-xs">
+      {/* Active Cluster Summary & Actions */}
+      {activeCluster ? (
+        <section className="rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-xs">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <FolderKanban className="h-4 w-4 text-indigo-600" />
+              <span className="text-sm font-semibold text-slate-900">
+                {activeCluster.name}
+              </span>
+              <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-[11px] font-semibold text-indigo-800">
+                {activeCluster.siteCount}{" "}
+                {activeCluster.siteCount === 1 ? "site" : "sites"}
+              </span>
               {activeCluster.notes ? (
-                <span className="hidden sm:inline text-slate-500 mr-2">
-                  {activeCluster.notes}
+                <span className="hidden sm:inline text-xs text-slate-500">
+                  · {activeCluster.notes}
                 </span>
               ) : null}
+            </div>
+            <div className="flex items-center gap-1.5 text-xs">
               <button
                 type="button"
                 onClick={() => openEditCluster(activeCluster)}
@@ -789,18 +764,23 @@ export function SitesOverviewClient({
                 <span>Delete</span>
               </button>
             </div>
-          ) : null}
-        </div>
-      </section>
+          </div>
+        </section>
+      ) : null}
 
       {/* Interactive Cluster Topology Map */}
-      {clusterSites.length > 0 && activeCluster ? (
+      {mapSites.length > 0 && mapCluster ? (
         <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
             <div className="flex items-center gap-2">
               <h2 className="text-sm font-semibold text-slate-800">
-                {activeCluster.name} Topology
+                {mapCluster.name} Topology
               </h2>
+              {!activeCluster && data.clusters.length > 1 ? (
+                <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700">
+                  Showing first cluster · select a cluster in the sidebar to switch
+                </span>
+              ) : null}
               <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] text-slate-600">
                 <Move className="h-3 w-3" /> Drag sites to move · Click to inspect
               </span>
@@ -818,7 +798,7 @@ export function SitesOverviewClient({
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs text-slate-500 mr-1">
-                {clusterSites.length} sites · {interSiteCables.length} inter-site cables
+                {mapSites.length} sites · {interSiteCables.length} inter-site cables
               </span>
               {savingPositions ? (
                 <span className="text-xs font-medium text-blue-600">
@@ -859,7 +839,7 @@ export function SitesOverviewClient({
             <svg
               ref={svgRef}
               role="img"
-              aria-label={`${activeCluster.name} topology map linking sites and cables`}
+              aria-label={`${mapCluster.name} topology map linking sites and cables`}
               viewBox={`0 0 ${SVG_WIDTH} ${SVG_HEIGHT}`}
               className="w-full min-w-[540px] max-h-96 select-none rounded-lg bg-slate-50 border border-slate-100 touch-none"
             >
@@ -955,7 +935,7 @@ export function SitesOverviewClient({
                   })
                 : null}
 
-              {clusterSites.map((site) => {
+              {mapSites.map((site) => {
                 const pos = sitePos.get(site.id);
                 if (!pos) return null;
                 const isDragging = draggingSiteId === site.id;
@@ -1058,12 +1038,12 @@ export function SitesOverviewClient({
             className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm"
           />
         </div>
-        {activeCluster ? (
-          <span className="text-xs text-slate-500">
-            Showing {filteredSites.length} of {clusterSites.length} site(s) in{" "}
-            <strong className="text-slate-700">{activeCluster.name}</strong>
-          </span>
-        ) : null}
+        <span className="text-xs text-slate-500">
+          Showing {filteredSites.length} of {clusterSites.length} site(s) in{" "}
+          <strong className="text-slate-700">
+            {activeCluster ? activeCluster.name : "all clusters"}
+          </strong>
+        </span>
       </div>
 
       {filteredSites.length === 0 ? (

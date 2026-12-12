@@ -1,3 +1,4 @@
+import { getActiveClusterId } from "@/lib/active-cluster";
 import { getActiveScenarioId } from "@/lib/active-scenario";
 import { loadNetworkOverview } from "@/lib/topology-db";
 import { SitesOverviewClient } from "@/components/SitesOverviewClient";
@@ -10,19 +11,17 @@ export default async function SitesHomePage({
   searchParams: Promise<{ cluster?: string; scenario?: string }>;
 }) {
   const sp = await searchParams;
-  const scenarioId = await getActiveScenarioId(sp.scenario ?? null);
+  const [scenarioId, clusterId] = await Promise.all([
+    getActiveScenarioId(sp.scenario ?? null),
+    getActiveClusterId(sp.cluster ?? null),
+  ]);
   const overview = await loadNetworkOverview(scenarioId);
-  const parsedCluster = sp.cluster ? Number(sp.cluster) : null;
-  const initialClusterId =
-    parsedCluster && Number.isInteger(parsedCluster) && parsedCluster > 0
-      ? parsedCluster
-      : null;
 
   return (
     <SitesOverviewClient
-      key={scenarioId ?? "live"}
+      key={`${scenarioId ?? "live"}:${clusterId ?? "all"}`}
       initialData={overview}
-      initialClusterId={initialClusterId}
+      initialClusterId={clusterId}
       scenarioOverrideId={sp.scenario ? scenarioId : null}
     />
   );
