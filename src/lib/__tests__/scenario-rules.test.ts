@@ -223,4 +223,56 @@ describe("scenario-rules", () => {
     );
     expect(Array.from(liveCableRemovalDeps)).toEqual([4]);
   });
+
+  it("projects wireless_radio equipment and PtP wireless_links with cluster validation", () => {
+    const live = makeBaseLiveNetwork();
+    const changes: ScenarioChangeRecord[] = [
+      ch(1, "add_equipment", null, {
+        siteId: 1,
+        name: "PBE-A",
+        type: "wireless_radio",
+        model: "PBE-5AC-Gen2",
+        addressable: true,
+        ipAddress: "10.10.0.1",
+        subnetMask: "255.255.255.0",
+        gateway: "10.10.0.254",
+        ssid: "PtP-Backhaul",
+        frequency: "5800 MHz",
+        channelWidth: "40 MHz",
+        wirelessMode: "bridge",
+      }),
+      ch(2, "add_equipment", null, {
+        siteId: 2,
+        name: "PBE-B",
+        type: "wireless_radio",
+        model: "PBE-5AC-Gen2",
+        addressable: true,
+        ipAddress: "10.10.0.2",
+        ssid: "PtP-Backhaul",
+      }),
+      ch(3, "add_wireless_link", null, {
+        name: "Link-A-B",
+        apEquipmentId: -1,
+        stationEquipmentId: -2,
+      }),
+    ];
+
+    const projected = projectNetworkSnapshot(live, changes);
+    expect(projected.wirelessLinks).toHaveLength(1);
+    expect(projected.equipment.find((e) => e.id === -1)).toMatchObject({
+      subnetMask: "255.255.255.0",
+      gateway: "10.10.0.254",
+      ssid: "PtP-Backhaul",
+      frequency: "5800 MHz",
+      channelWidth: "40 MHz",
+      wirelessMode: "bridge",
+    });
+
+    const conflicts = validateScenarioConflicts(live, changes);
+    expect(conflicts).toHaveLength(0);
+
+    const diff = buildScenarioDiffSummary(live, projected, changes);
+    expect(diff.bom.wirelessLinksAdded).toBe(1);
+    expect(diff.bom.equipmentAddedByType.wireless_radio).toBe(2);
+  });
 });

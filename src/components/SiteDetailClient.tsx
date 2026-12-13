@@ -14,6 +14,7 @@ import {
   GitFork,
   Pencil,
   Plus,
+  Radio,
   Route,
   Trash2,
   Undo2,
@@ -34,6 +35,11 @@ import {
 import { SiteDetailData, SiteDiagram } from "./SiteDiagram";
 import { PortColorSelect, PortIcon } from "./PortIcon";
 import { TraceModal } from "./TraceModal";
+import {
+  EMPTY_WIRELESS_CONFIG,
+  WirelessConfigFields,
+  WirelessConfigValues,
+} from "./WirelessConfigFields";
 
 export function SiteDetailClient({
   initialDetail,
@@ -189,9 +195,16 @@ export function SiteDetailClient({
     useState<(typeof equipmentTypes)[number]>("switch");
   const [eqModel, setEqModel] = useState("");
   const [eqAddressable, setEqAddressable] = useState(false);
-  const [eqIpAddress, setEqIpAddress] = useState("");
-  const [eqMacAddress, setEqMacAddress] = useState("");
+  const [eqNetWireless, setEqNetWireless] = useState<WirelessConfigValues>(
+    EMPTY_WIRELESS_CONFIG
+  );
   const [eqNotes, setEqNotes] = useState("");
+
+  const [wlModalOpen, setWlModalOpen] = useState(false);
+  const [wlName, setWlName] = useState("");
+  const [wlApId, setWlApId] = useState("");
+  const [wlStationId, setWlStationId] = useState("");
+  const [wlNotes, setWlNotes] = useState("");
   const [eqPortGroups, setEqPortGroups] = useState<PortGroupRow[]>(() =>
     createDefaultPortGroups()
   );
@@ -280,16 +293,15 @@ export function SiteDetailClient({
     const tpl = detail.equipmentTemplates.find((t) => String(t.id) === tplIdStr);
     if (!tpl) {
       setEqAddressable(false);
-      setEqIpAddress("");
-      setEqMacAddress("");
+      setEqNetWireless(EMPTY_WIRELESS_CONFIG);
       return;
     }
     setEqType(tpl.type as (typeof equipmentTypes)[number]);
     setEqModel(tpl.model ?? "");
-    setEqAddressable(tpl.addressable);
-    if (!tpl.addressable) {
-      setEqIpAddress("");
-      setEqMacAddress("");
+    const nextAddr = tpl.addressable || tpl.type === "wireless_radio";
+    setEqAddressable(nextAddr);
+    if (!nextAddr) {
+      setEqNetWireless(EMPTY_WIRELESS_CONFIG);
     }
     setEqPortGroups(portDefsToGroups(tpl.defaultPorts));
   }
@@ -702,6 +714,21 @@ export function SiteDetailClient({
     setSaving(true);
     setModalError(null);
     try {
+      const hasNet = eqAddressable || eqType === "wireless_radio";
+      const isWireless = eqType === "wireless_radio";
+      const netPayload = {
+        ipAddress: hasNet ? eqNetWireless.ipAddress || null : null,
+        subnetMask: hasNet ? eqNetWireless.subnetMask || null : null,
+        gateway: hasNet ? eqNetWireless.gateway || null : null,
+        macAddress: hasNet ? eqNetWireless.macAddress || null : null,
+        antennaPower: isWireless ? eqNetWireless.antennaPower || null : null,
+        wirelessMode: isWireless ? eqNetWireless.wirelessMode || null : null,
+        ssid: isWireless ? eqNetWireless.ssid || null : null,
+        encryption: isWireless ? eqNetWireless.encryption || null : null,
+        frequency: isWireless ? eqNetWireless.frequency || null : null,
+        channelWidth: isWireless ? eqNetWireless.channelWidth || null : null,
+        countryCode: isWireless ? eqNetWireless.countryCode || null : null,
+      };
       if (editingEqId) {
         const res = await fetch(`/api/equipment/${editingEqId}`, {
           method: "PATCH",
@@ -710,8 +737,7 @@ export function SiteDetailClient({
             name: eqName,
             type: eqType,
             model: eqModel || null,
-            ipAddress: eqAddressable ? eqIpAddress || null : null,
-            macAddress: eqAddressable ? eqMacAddress || null : null,
+            ...netPayload,
             notes: eqNotes || null,
           }),
         });
@@ -731,9 +757,8 @@ export function SiteDetailClient({
         name: eqName,
         type: eqType,
         model: eqModel || null,
-        addressable: eqAddressable,
-        ipAddress: eqAddressable ? eqIpAddress || null : null,
-        macAddress: eqAddressable ? eqMacAddress || null : null,
+        addressable: hasNet,
+        ...netPayload,
         notes: eqNotes || null,
         ports: expandPortGroups(eqPortGroups),
       };
@@ -752,14 +777,52 @@ export function SiteDetailClient({
       setEqName("");
       setEqModel("");
       setEqAddressable(false);
-      setEqIpAddress("");
-      setEqMacAddress("");
+      setEqNetWireless(EMPTY_WIRELESS_CONFIG);
       setEqNotes("");
       setEqPortGroups(createDefaultPortGroups());
       await refresh();
     } finally {
       setSaving(false);
     }
+  }
+
+  async function handleCreateWirelessLink(e: React.FormEvent) {
+    e.preventDefault();
+    if (!wlApId || !wlStationId) {
+      setModalError("Select both AP and Station radios.");
+      return;
+    }
+    setSaving(true);
+    setModalError(null);
+    try {
+      const res = await fetch("/api/wireless-links", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: wlName,
+          apEquipmentId: Number(wlApId),
+          stationEquipmentId: Number(wlStationId),
+          notes: wlNotes || null,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setModalError(data.error || "Failed to create wireless link");
+        return;
+      }
+      setWlModalOpen(false);
+      setWlName("");
+      setWlNotes("");
+      await refresh();
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleDeleteWirelessLink(id: number, name: string) {
+    if (!confirm(`Delete wireless link "${name}"?`)) return;
+    const res = await fetch(`/api/wireless-links/${id}`, { method: "DELETE" });
+    if (res.ok) await refresh();
   }
 
   async function handleUpdatePort(e: React.FormEvent) {
@@ -1009,8 +1072,7 @@ export function SiteDetailClient({
               setEqType("switch");
               setEqModel("");
               setEqAddressable(false);
-              setEqIpAddress("");
-              setEqMacAddress("");
+              setEqNetWireless(EMPTY_WIRELESS_CONFIG);
               setEqNotes("");
               setEqPortGroups(createDefaultPortGroups());
               setEqModalOpen(true);
@@ -1953,6 +2015,9 @@ export function SiteDetailClient({
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
                       <div className="flex items-center gap-2">
+                        {eq.type === "wireless_radio" ? (
+                          <Radio className="h-4 w-4 text-violet-600" />
+                        ) : null}
                         <h3 className="font-mono text-sm font-bold text-slate-900">
                           {eq.name}
                         </h3>
@@ -1972,11 +2037,36 @@ export function SiteDetailClient({
                         {eq.ipAddress ? (
                           <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[11px] text-slate-700">
                             IP: {eq.ipAddress}
+                            {eq.subnetMask ? ` / ${eq.subnetMask}` : ""}
+                          </span>
+                        ) : null}
+                        {eq.gateway ? (
+                          <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[11px] text-slate-700">
+                            GW: {eq.gateway}
                           </span>
                         ) : null}
                         {eq.macAddress ? (
                           <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[11px] text-slate-700">
                             MAC: {eq.macAddress}
+                          </span>
+                        ) : null}
+                        {eq.type === "wireless_radio" && eq.ssid ? (
+                          <span className="rounded bg-violet-100 px-2 py-0.5 font-mono text-[11px] font-medium text-violet-800">
+                            SSID: {eq.ssid}
+                          </span>
+                        ) : null}
+                        {eq.type === "wireless_radio" && (eq.frequency || eq.channelWidth || eq.antennaPower) ? (
+                          <span className="rounded bg-violet-50 px-2 py-0.5 font-mono text-[11px] text-violet-700">
+                            {[eq.frequency, eq.channelWidth, eq.antennaPower]
+                              .filter(Boolean)
+                              .join(" · ")}
+                          </span>
+                        ) : null}
+                        {eq.type === "wireless_radio" && (eq.wirelessMode || eq.encryption || eq.countryCode) ? (
+                          <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] text-slate-600">
+                            {[eq.wirelessMode, eq.encryption, eq.countryCode]
+                              .filter(Boolean)
+                              .join(" · ")}
                           </span>
                         ) : null}
                       </div>
@@ -2013,9 +2103,22 @@ export function SiteDetailClient({
                                 eq.type as (typeof equipmentTypes)[number]
                               );
                               setEqModel(eq.model ?? "");
-                              setEqAddressable(eq.addressable);
-                              setEqIpAddress(eq.ipAddress ?? "");
-                              setEqMacAddress(eq.macAddress ?? "");
+                              setEqAddressable(
+                                eq.addressable || eq.type === "wireless_radio"
+                              );
+                              setEqNetWireless({
+                                ipAddress: eq.ipAddress ?? "",
+                                subnetMask: eq.subnetMask ?? "",
+                                gateway: eq.gateway ?? "",
+                                macAddress: eq.macAddress ?? "",
+                                antennaPower: eq.antennaPower ?? "",
+                                wirelessMode: eq.wirelessMode ?? "bridge",
+                                ssid: eq.ssid ?? "",
+                                encryption: eq.encryption ?? "WPA2-AES",
+                                frequency: eq.frequency ?? "",
+                                channelWidth: eq.channelWidth ?? "40 MHz",
+                                countryCode: eq.countryCode ?? "",
+                              });
                               setEqNotes(eq.notes ?? "");
                               setEqModalOpen(true);
                             }}
@@ -2227,6 +2330,104 @@ export function SiteDetailClient({
                         );
                       })}
                     </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {/* Wireless Links Section */}
+          <section className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Radio className="h-5 w-5 text-violet-600" />
+                <h2 className="text-lg font-bold text-slate-900">
+                  Wireless Links ({detail.wirelessLinks?.length ?? 0})
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setModalError(null);
+                  const localRadios = detail.equipment.filter(
+                    (e) => e.type === "wireless_radio"
+                  );
+                  const allRadios = detail.clusterWirelessRadios ?? [];
+                  const firstLocal = localRadios[0];
+                  const firstRemote = allRadios.find(
+                    (r) => r.id !== firstLocal?.id
+                  );
+                  setWlApId(firstLocal ? String(firstLocal.id) : "");
+                  setWlStationId(firstRemote ? String(firstRemote.id) : "");
+                  setWlName(
+                    firstLocal && firstRemote
+                      ? `${firstLocal.name} ↔ ${firstRemote.name}`
+                      : ""
+                  );
+                  setWlNotes("");
+                  setWlModalOpen(true);
+                }}
+                disabled={
+                  !detail.equipment.some((e) => e.type === "wireless_radio") ||
+                  (detail.clusterWirelessRadios?.length ?? 0) < 2
+                }
+                title={
+                  (detail.clusterWirelessRadios?.length ?? 0) < 2
+                    ? "Add at least two Wireless Radio devices in this cluster first"
+                    : "Create a PtP or PtMP wireless link"
+                }
+                className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-violet-700 disabled:opacity-40"
+              >
+                <Plus className="h-3.5 w-3.5" /> Add Wireless Link
+              </button>
+            </div>
+
+            {(detail.wirelessLinks?.length ?? 0) === 0 ? (
+              <p className="rounded-xl border border-dashed border-slate-300 bg-white p-5 text-sm text-slate-500">
+                No wireless links connected to radios at {detail.site.name}.
+              </p>
+            ) : (
+              <div className="grid gap-3 md:grid-cols-2">
+                {(detail.wirelessLinks ?? []).map((wl) => (
+                  <div
+                    key={wl.id}
+                    className="flex items-center justify-between gap-3 rounded-xl border border-violet-200 bg-white p-3.5 shadow-2xs"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Radio className="h-4 w-4 shrink-0 text-violet-600" />
+                        <span className="font-mono text-sm font-bold text-slate-900 truncate">
+                          {wl.name}
+                        </span>
+                        {wl.changeStatus === "added" ? (
+                          <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                            Planned
+                          </span>
+                        ) : null}
+                      </div>
+                      <div className="text-xs text-slate-600">
+                        <span className="font-semibold text-slate-800">AP:</span>{" "}
+                        {wl.apEquipmentName} ({wl.apSiteName}){" "}
+                        <span className="text-slate-400">↔</span>{" "}
+                        <span className="font-semibold text-slate-800">Station:</span>{" "}
+                        {wl.stationEquipmentName} ({wl.stationSiteName})
+                      </div>
+                      {wl.ssid || wl.frequency || wl.channelWidth ? (
+                        <div className="flex flex-wrap gap-1.5 text-[11px] font-mono text-violet-700">
+                          {[wl.ssid ? `SSID: ${wl.ssid}` : null, wl.frequency, wl.channelWidth]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </div>
+                      ) : null}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteWirelessLink(wl.id, wl.name)}
+                      aria-label={`Delete wireless link ${wl.name}`}
+                      className="rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
                   </div>
                 ))}
               </div>
@@ -2920,40 +3121,15 @@ export function SiteDetailClient({
               {modalError}
             </p>
           ) : null}
-          {eqAddressable ? (
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label
-                  htmlFor="eq-ip"
-                  className="block text-xs font-medium text-slate-700 mb-1"
-                >
-                  IP Address (optional)
-                </label>
-                <input
-                  id="eq-ip"
-                  value={eqIpAddress}
-                  onChange={(e) => setEqIpAddress(e.target.value)}
-                  placeholder="e.g. 192.168.1.10"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm"
-                />
-              </div>
-              <div>
-                <label
-                  htmlFor="eq-mac"
-                  className="block text-xs font-medium text-slate-700 mb-1"
-                >
-                  MAC Address (optional)
-                </label>
-                <input
-                  id="eq-mac"
-                  value={eqMacAddress}
-                  onChange={(e) => setEqMacAddress(e.target.value)}
-                  placeholder="e.g. AA:BB:CC:DD:EE:FF"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm"
-                />
-              </div>
-            </div>
-          ) : null}
+          <WirelessConfigFields
+            idPrefix="eq"
+            showNetwork={eqAddressable || eqType === "wireless_radio"}
+            showWireless={eqType === "wireless_radio"}
+            values={eqNetWireless}
+            onChange={(patch) =>
+              setEqNetWireless((prev) => ({ ...prev, ...patch }))
+            }
+          />
 
           {!editingEqId ? (
             <div>
@@ -3052,40 +3228,15 @@ export function SiteDetailClient({
             </div>
           </div>
 
-          {eqAddressable ? (
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label
-                  htmlFor="eq-ip"
-                  className="block text-xs font-medium text-slate-700 mb-1"
-                >
-                  IP Address (optional)
-                </label>
-                <input
-                  id="eq-ip"
-                  value={eqIpAddress}
-                  onChange={(e) => setEqIpAddress(e.target.value)}
-                  placeholder="e.g. 192.168.1.10"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm"
-                />
-              </div>
-              <div>
-                <label
-                  htmlFor="eq-mac"
-                  className="block text-xs font-medium text-slate-700 mb-1"
-                >
-                  MAC Address (optional)
-                </label>
-                <input
-                  id="eq-mac"
-                  value={eqMacAddress}
-                  onChange={(e) => setEqMacAddress(e.target.value)}
-                  placeholder="e.g. AA:BB:CC:DD:EE:FF"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm"
-                />
-              </div>
-            </div>
-          ) : null}
+          <WirelessConfigFields
+            idPrefix="eq"
+            showNetwork={eqAddressable || eqType === "wireless_radio"}
+            showWireless={eqType === "wireless_radio"}
+            values={eqNetWireless}
+            onChange={(patch) =>
+              setEqNetWireless((prev) => ({ ...prev, ...patch }))
+            }
+          />
 
           {!editingEqId ? (
             <PortBuilder groups={eqPortGroups} onChange={setEqPortGroups} />
@@ -3482,6 +3633,115 @@ export function SiteDetailClient({
               className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white"
             >
               Apply to Selected Ports
+            </button>
+          </div>
+        </form>
+      </ModalDialog>
+
+      {/* Add Wireless Link Modal */}
+      <ModalDialog
+        open={wlModalOpen}
+        onClose={() => setWlModalOpen(false)}
+        title="Add Wireless Link (PtP / PtMP)"
+      >
+        <form onSubmit={handleCreateWirelessLink} className="space-y-4">
+          {modalError ? (
+            <p className="rounded-lg bg-red-50 p-2.5 text-xs text-red-700">
+              {modalError}
+            </p>
+          ) : null}
+          <div>
+            <label
+              htmlFor="wl-name"
+              className="mb-1 block text-xs font-medium text-slate-700"
+            >
+              Link Name
+            </label>
+            <input
+              id="wl-name"
+              required
+              value={wlName}
+              onChange={(e) => setWlName(e.target.value)}
+              placeholder="e.g. Backhaul POP-A ↔ Tower-B"
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            />
+          </div>
+          <div>
+            <label
+              htmlFor="wl-ap"
+              className="mb-1 block text-xs font-medium text-slate-700"
+            >
+              AP / Bridge A Radio
+            </label>
+            <select
+              id="wl-ap"
+              required
+              value={wlApId}
+              onChange={(e) => setWlApId(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            >
+              <option value="">-- Select AP radio --</option>
+              {(detail.clusterWirelessRadios ?? []).map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.name} @ {r.siteName}
+                  {r.model ? ` (${r.model})` : ""}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label
+              htmlFor="wl-station"
+              className="mb-1 block text-xs font-medium text-slate-700"
+            >
+              Station / Bridge B Radio
+            </label>
+            <select
+              id="wl-station"
+              required
+              value={wlStationId}
+              onChange={(e) => setWlStationId(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            >
+              <option value="">-- Select Station radio --</option>
+              {(detail.clusterWirelessRadios ?? [])
+                .filter((r) => String(r.id) !== wlApId)
+                .map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.name} @ {r.siteName}
+                    {r.model ? ` (${r.model})` : ""}
+                  </option>
+                ))}
+            </select>
+          </div>
+          <div>
+            <label
+              htmlFor="wl-notes"
+              className="mb-1 block text-xs font-medium text-slate-700"
+            >
+              Notes (optional)
+            </label>
+            <input
+              id="wl-notes"
+              value={wlNotes}
+              onChange={(e) => setWlNotes(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setWlModalOpen(false)}
+              className="rounded-lg border border-slate-300 px-4 py-2 text-sm"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="rounded-lg bg-violet-600 px-4 py-2 text-sm font-semibold text-white hover:bg-violet-700"
+            >
+              {saving ? "Saving..." : "Create Wireless Link"}
             </button>
           </div>
         </form>

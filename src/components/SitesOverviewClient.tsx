@@ -82,6 +82,29 @@ interface RemovedCableSummary {
   direct: boolean;
 }
 
+interface WirelessLinkSummary {
+  id: number;
+  name: string;
+  apEquipmentId: number;
+  stationEquipmentId: number;
+  apSiteId: number | null;
+  stationSiteId: number | null;
+  apEquipmentName: string;
+  stationEquipmentName: string;
+  ssid: string | null;
+  frequency: string | null;
+  channelWidth: string | null;
+  changeStatus?: "added";
+}
+
+interface RemovedWirelessLinkSummary {
+  id: number;
+  name: string;
+  apSiteId: number | null;
+  stationSiteId: number | null;
+  changeId: number;
+}
+
 interface NetworkOverviewData {
   activeScenario?: {
     id: number;
@@ -91,8 +114,10 @@ interface NetworkOverviewData {
   clusters: ClusterSummary[];
   sites: SiteSummary[];
   cables: CableSummary[];
+  wirelessLinks?: WirelessLinkSummary[];
   removedSites?: RemovedSiteSummary[];
   removedCables?: RemovedCableSummary[];
+  removedWirelessLinks?: RemovedWirelessLinkSummary[];
 }
 
 const SVG_WIDTH = 800;
@@ -445,6 +470,32 @@ export function SitesOverviewClient({
     [data.removedCables, mapSiteIds]
   );
 
+  const interSiteWirelessLinks = useMemo(
+    () =>
+      (data.wirelessLinks ?? []).filter(
+        (wl) =>
+          wl.apSiteId &&
+          wl.stationSiteId &&
+          wl.apSiteId !== wl.stationSiteId &&
+          mapSiteIds.has(wl.apSiteId) &&
+          mapSiteIds.has(wl.stationSiteId)
+      ),
+    [data.wirelessLinks, mapSiteIds]
+  );
+
+  const removedInterSiteWirelessLinks = useMemo(
+    () =>
+      (data.removedWirelessLinks ?? []).filter(
+        (wl) =>
+          wl.apSiteId &&
+          wl.stationSiteId &&
+          wl.apSiteId !== wl.stationSiteId &&
+          mapSiteIds.has(wl.apSiteId) &&
+          mapSiteIds.has(wl.stationSiteId)
+      ),
+    [data.removedWirelessLinks, mapSiteIds]
+  );
+
   const removedClusterSites = useMemo(
     () =>
       mapCluster
@@ -472,10 +523,12 @@ export function SitesOverviewClient({
     return map;
   }, [mapSites, draftPositions]);
 
-  // Group cables sharing identical endpoint pairs so multiple trunks fan out cleanly
+  // Group cables & wireless links sharing identical endpoint pairs so multiple trunks fan out cleanly
   const cableCurves = useMemo(() => {
     const visibleRemoved =
       isPlanningMode && showRemovedOnMap ? removedInterSiteCables : [];
+    const visibleRemovedWl =
+      isPlanningMode && showRemovedOnMap ? removedInterSiteWirelessLinks : [];
     const allDrawable = [
       ...interSiteCables.map((c) => ({
         key: `live:${c.id}`,
@@ -486,6 +539,16 @@ export function SitesOverviewClient({
         key: `rem:${c.id}`,
         siteAId: c.siteAId,
         siteBId: c.siteBId,
+      })),
+      ...interSiteWirelessLinks.map((wl) => ({
+        key: `wl-live:${wl.id}`,
+        siteAId: wl.apSiteId!,
+        siteBId: wl.stationSiteId!,
+      })),
+      ...visibleRemovedWl.map((wl) => ({
+        key: `wl-rem:${wl.id}`,
+        siteAId: wl.apSiteId!,
+        siteBId: wl.stationSiteId!,
       })),
     ];
 
@@ -550,6 +613,8 @@ export function SitesOverviewClient({
   }, [
     interSiteCables,
     removedInterSiteCables,
+    interSiteWirelessLinks,
+    removedInterSiteWirelessLinks,
     isPlanningMode,
     showRemovedOnMap,
     sitePos,
@@ -939,6 +1004,88 @@ export function SitesOverviewClient({
                           fontWeight={600}
                           fill="#991b1b"
                           textDecoration="line-through"
+                        >
+                          {labelText}
+                        </text>
+                      </g>
+                    );
+                  })
+                : null}
+
+              {interSiteWirelessLinks.map((wl) => {
+                const curve = cableCurves.get(`wl-live:${wl.id}`);
+                if (!curve) return null;
+                const isPlanned = wl.changeStatus === "added";
+                const meta = [wl.ssid, wl.frequency].filter(Boolean).join(" · ");
+                const labelText = `${isPlanned ? "+ " : ""}📡 ${wl.name}${
+                  meta ? ` (${meta})` : ""
+                }`;
+                const pillWidth = Math.max(66, labelText.length * 6.3 + 14);
+                return (
+                  <g key={`wl-live:${wl.id}`}>
+                    <path
+                      d={curve.path}
+                      fill="none"
+                      stroke={isPlanned ? "#16a34a" : "#7c3aed"}
+                      strokeWidth={2.25}
+                      strokeDasharray="6 4"
+                      strokeOpacity={isPlanned ? 0.9 : 0.75}
+                    />
+                    <rect
+                      x={curve.labelX - pillWidth / 2}
+                      y={curve.labelY - 11}
+                      width={pillWidth}
+                      height={22}
+                      rx={6}
+                      fill={isPlanned ? "#f0fdf4" : "#f5f3ff"}
+                      stroke={isPlanned ? "#86efac" : "#c4b5fd"}
+                    />
+                    <text
+                      x={curve.labelX}
+                      y={curve.labelY + 4}
+                      textAnchor="middle"
+                      fontSize={11}
+                      fontWeight={600}
+                      fill={isPlanned ? "#166534" : "#5b21b6"}
+                    >
+                      {labelText}
+                    </text>
+                  </g>
+                );
+              })}
+
+              {isPlanningMode && showRemovedOnMap
+                ? removedInterSiteWirelessLinks.map((wl) => {
+                    const curve = cableCurves.get(`wl-rem:${wl.id}`);
+                    if (!curve) return null;
+                    const labelText = `- 📡 ${wl.name}`;
+                    const pillWidth = Math.max(66, labelText.length * 6.3 + 14);
+                    return (
+                      <g key={`wl-rem:${wl.id}`}>
+                        <path
+                          d={curve.path}
+                          fill="none"
+                          stroke="#dc2626"
+                          strokeWidth={2}
+                          strokeDasharray="4 4"
+                          strokeOpacity={0.6}
+                        />
+                        <rect
+                          x={curve.labelX - pillWidth / 2}
+                          y={curve.labelY - 11}
+                          width={pillWidth}
+                          height={22}
+                          rx={6}
+                          fill="#fef2f2"
+                          stroke="#fca5a5"
+                        />
+                        <text
+                          x={curve.labelX}
+                          y={curve.labelY + 4}
+                          textAnchor="middle"
+                          fontSize={11}
+                          fontWeight={600}
+                          fill="#991b1b"
                         >
                           {labelText}
                         </text>

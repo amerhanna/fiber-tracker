@@ -61,6 +61,7 @@ export const equipmentTypes = [
   "ont",
   "splitter",
   "patch_panel",
+  "wireless_radio",
   "consumer_device",
   "other",
 ] as const;
@@ -77,7 +78,16 @@ export const equipment = mysqlTable(
     model: varchar("model", { length: 128 }),
     addressable: boolean("addressable").default(false).notNull(),
     ipAddress: varchar("ip_address", { length: 64 }),
+    subnetMask: varchar("subnet_mask", { length: 64 }),
+    gateway: varchar("gateway", { length: 64 }),
     macAddress: varchar("mac_address", { length: 32 }),
+    antennaPower: varchar("antenna_power", { length: 32 }),
+    wirelessMode: varchar("wireless_mode", { length: 64 }),
+    ssid: varchar("ssid", { length: 128 }),
+    encryption: varchar("encryption", { length: 64 }),
+    frequency: varchar("frequency", { length: 32 }),
+    channelWidth: varchar("channel_width", { length: 32 }),
+    countryCode: varchar("country_code", { length: 32 }),
     notes: text("notes"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at").defaultNow().onUpdateNow().notNull(),
@@ -238,6 +248,29 @@ export const equipmentTemplates = mysqlTable(
   (table) => [uniqueIndex("equipment_templates_name_idx").on(table.name)]
 );
 
+export const wirelessLinks = mysqlTable(
+  "wireless_links",
+  {
+    id: int("id").autoincrement().primaryKey(),
+    name: varchar("name", { length: 128 }).notNull(),
+    apEquipmentId: int("ap_equipment_id")
+      .notNull()
+      .references(() => equipment.id, { onDelete: "cascade" }),
+    stationEquipmentId: int("station_equipment_id")
+      .notNull()
+      .references(() => equipment.id, { onDelete: "cascade" }),
+    notes: text("notes"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at").defaultNow().onUpdateNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex("wireless_links_pair_idx").on(
+      table.apEquipmentId,
+      table.stationEquipmentId
+    ),
+  ]
+);
+
 export const scenarioOpTypes = [
   "add_site",
   "add_equipment",
@@ -247,6 +280,7 @@ export const scenarioOpTypes = [
   "add_splice_box",
   "add_splice",
   "add_connection",
+  "add_wireless_link",
   "remove_site",
   "remove_equipment",
   "remove_port",
@@ -255,6 +289,7 @@ export const scenarioOpTypes = [
   "remove_splice_box",
   "remove_splice",
   "remove_connection",
+  "remove_wireless_link",
 ] as const;
 
 export type ScenarioOpType = (typeof scenarioOpTypes)[number];
@@ -299,5 +334,6 @@ export type CableStrand = typeof cableStrands.$inferSelect;
 export type SpliceBox = typeof spliceBoxes.$inferSelect;
 export type Splice = typeof splices.$inferSelect;
 export type Connection = typeof connections.$inferSelect;
+export type WirelessLink = typeof wirelessLinks.$inferSelect;
 export type Scenario = typeof scenarios.$inferSelect;
 export type ScenarioChange = typeof scenarioChanges.$inferSelect;

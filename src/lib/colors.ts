@@ -96,6 +96,8 @@ export function formatEquipmentType(type: string): string {
       return "Optical splitter";
     case "patch_panel":
       return "Patch panel";
+    case "wireless_radio":
+      return "Wireless radio";
     case "consumer_device":
       return "Consumer device";
     default:

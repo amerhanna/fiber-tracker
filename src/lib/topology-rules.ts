@@ -324,6 +324,54 @@ export function validateConnectionPlacement(input: {
   return null;
 }
 
+export interface WirelessLinkRef {
+  id: number;
+  name: string;
+  apEquipmentId: number;
+  stationEquipmentId: number;
+  notes?: string | null;
+}
+
+export interface WirelessEndpointRef {
+  id: number;
+  name: string;
+  type: string;
+  siteId: number;
+}
+
+/**
+ * Validates that a wireless link connects two distinct wireless_radio devices
+ * belonging to sites within the same cluster, without duplicating an existing AP→Station pair.
+ */
+export function validateWirelessLinkPlacement(
+  apEq: WirelessEndpointRef,
+  stationEq: WirelessEndpointRef,
+  sitesById: Map<number, SiteClusterRef>,
+  existingLinks: Array<{ id?: number; apEquipmentId: number; stationEquipmentId: number }>
+): string | null {
+  if (apEq.id === stationEq.id) {
+    return "A wireless device cannot link to itself.";
+  }
+  if (apEq.type !== "wireless_radio" || stationEq.type !== "wireless_radio") {
+    return "Both endpoints of a wireless link must be Wireless Radio devices.";
+  }
+  const apSite = sitesById.get(apEq.siteId);
+  const stSite = sitesById.get(stationEq.siteId);
+  if (apSite && stSite && apSite.clusterId !== stSite.clusterId) {
+    return `Sites "${apSite.name}" and "${stSite.name}" belong to different clusters. Wireless links can only connect sites within the same cluster.`;
+  }
+  if (
+    existingLinks.some(
+      (l) =>
+        (l.apEquipmentId === apEq.id && l.stationEquipmentId === stationEq.id) ||
+        (l.apEquipmentId === stationEq.id && l.stationEquipmentId === apEq.id)
+    )
+  ) {
+    return `A wireless link already exists between "${apEq.name}" and "${stationEq.name}".`;
+  }
+  return null;
+}
+
 export interface TopologyGraph {
   sites: Map<number, { id: number; name: string }>;
   cables: Map<
@@ -344,7 +392,15 @@ export interface TopologyGraph {
   }>;
   equipment: Map<
     number,
-    { id: number; siteId: number; name: string; type: string }
+    {
+      id: number;
+      siteId: number;
+      name: string;
+      type: string;
+      ssid?: string | null;
+      frequency?: string | null;
+      channelWidth?: string | null;
+    }
   >;
   ports: Map<
     number,
@@ -361,6 +417,7 @@ export interface TopologyGraph {
     externalText: string | null;
     label: string | null;
   }>;
+  wirelessLinks?: WirelessLinkRef[];
 }
 
 export interface SplitterPortSummary {
@@ -381,11 +438,31 @@ export interface SplitterPortSummary {
   colorHex?: string;
 }
 
+export interface WirelessStationSummary {
+  linkId: number;
+  linkName: string;
+  stationEquipmentId: number;
+  stationEquipmentName: string;
+  stationSiteId: number;
+  stationSiteName: string;
+  connected: boolean;
+  endpointTitle?: string;
+  endpointKind?: TraceHop["kind"];
+  endpointSiteId?: number;
+  endpointSiteName?: string;
+  endpointEquipmentId?: number;
+  endpointEquipmentName?: string;
+  endpointPortId?: number;
+  endpointPortName?: string;
+}
+
 export interface TraceHop {
   kind:
     | "port"
     | "device_bridge"
     | "splitter"
+    | "wireless_link"
+    | "wireless_ap"
     | "cable_strand"
     | "cable"
     | "splice"
@@ -411,6 +488,7 @@ export interface TraceHop {
   spliceBoxId?: number;
   spliceBoxName?: string;
   splitterPorts?: SplitterPortSummary[];
+  wirelessStations?: WirelessStationSummary[];
 }
 
 export function traceFromStart(
@@ -480,6 +558,7 @@ export function traceFromStart(
     const visitedSplices = new Set<number>();
     const visitedStrandSites = new Set<string>();
     const visitedCableSites = new Set<string>();
+    const visitedWirelessLinks = new Set<number>();
 
     function walkConnectionFromPort(portId: number, arrivedViaConnectionId?: number) {
       const conn = graph.connections.find(
@@ -649,6 +728,129 @@ export function traceFromStart(
             equipmentName: eq.name,
           });
           walkPort(siblingPorts[0].id);
+        }
+      }
+
+      if (eq.type === "wireless_radio" && graph.wirelessLinks?.length) {
+        const activeLinks = graph.wirelessLinks.filter(
+          (wl) =>
+            !visitedWirelessLinks.has(wl.id) &&
+            (wl.apEquipmentId === eq.id || wl.stationEquipmentId === eq.id)
+        );
+
+        const formatRadioMeta = (
+          a: typeof eq,
+          b: { ssid?: string | null; frequency?: string | null; channelWidth?: string | null }
+        ) => {
+          const ssid = a.ssid || b.ssid;
+          const freq = a.frequency || b.frequency;
+          const cw = a.channelWidth || b.channelWidth;
+          return [ssid ? `SSID: ${ssid}` : null, freq, cw]
+            .filter(Boolean)
+            .join(" · ");
+        };
+
+        if (activeLinks.length === 1) {
+          const wl = activeLinks[0];
+          visitedWirelessLinks.add(wl.id);
+          const peerId =
+            wl.apEquipmentId === eq.id ? wl.stationEquipmentId : wl.apEquipmentId;
+          const peerEq = graph.equipment.get(peerId);
+          if (peerEq) {
+            const isInterSite = peerEq.siteId !== eq.siteId;
+            const meta = formatRadioMeta(eq, peerEq);
+            outHops.push({
+              kind: "wireless_link",
+              siteId: eq.siteId,
+              siteName: getSiteName(eq.siteId),
+              isInterSite,
+              farSiteId: isInterSite ? peerEq.siteId : undefined,
+              farSiteName: isInterSite ? getSiteName(peerEq.siteId) : undefined,
+              title: wl.name,
+              subtitle: meta
+                ? `${meta}`
+                : isInterSite
+                ? `${getSiteName(eq.siteId)} ↔ ${getSiteName(peerEq.siteId)}`
+                : `Wireless link @ ${getSiteName(eq.siteId)}`,
+              equipmentId: eq.id,
+              equipmentName: eq.name,
+            });
+
+            const peerPorts = Array.from(graph.ports.values())
+              .filter((p) => p.equipmentId === peerEq.id && !visitedPorts.has(p.id))
+              .sort((a, b) => a.id - b.id);
+            if (peerPorts.length > 0) {
+              walkPort(peerPorts[0].id);
+            } else {
+              outHops.push({
+                kind: "site_destination",
+                siteId: peerEq.siteId,
+                siteName: getSiteName(peerEq.siteId),
+                title: `${peerEq.name}`,
+                subtitle: "Wireless endpoint (no wired port)",
+                equipmentId: peerEq.id,
+                equipmentName: peerEq.name,
+              });
+            }
+          }
+        } else if (activeLinks.length > 1) {
+          // PtMP AP: summarize all connected stations without exponential branching
+          const wirelessStations: WirelessStationSummary[] = [];
+          for (const wl of activeLinks) {
+            visitedWirelessLinks.add(wl.id);
+            const stId =
+              wl.apEquipmentId === eq.id ? wl.stationEquipmentId : wl.apEquipmentId;
+            const stEq = graph.equipment.get(stId);
+            if (!stEq) continue;
+            const stPorts = Array.from(graph.ports.values())
+              .filter((p) => p.equipmentId === stEq.id)
+              .sort((a, b) => a.id - b.id);
+            if (stPorts.length === 0) {
+              wirelessStations.push({
+                linkId: wl.id,
+                linkName: wl.name,
+                stationEquipmentId: stEq.id,
+                stationEquipmentName: stEq.name,
+                stationSiteId: stEq.siteId,
+                stationSiteName: getSiteName(stEq.siteId),
+                connected: false,
+              });
+              continue;
+            }
+            const sub = runLinearWalk({
+              stopOnSplitter: true,
+              preVisitedPorts: [portId],
+            });
+            sub.walkConnectionFromPort(stPorts[0].id);
+            const endHop = sub.hops[sub.hops.length - 1];
+            wirelessStations.push({
+              linkId: wl.id,
+              linkName: wl.name,
+              stationEquipmentId: stEq.id,
+              stationEquipmentName: stEq.name,
+              stationSiteId: stEq.siteId,
+              stationSiteName: getSiteName(stEq.siteId),
+              connected: Boolean(endHop),
+              endpointTitle: endHop?.title,
+              endpointKind: endHop?.kind,
+              endpointSiteId: endHop?.siteId,
+              endpointSiteName: endHop?.siteName,
+              endpointEquipmentId: endHop?.equipmentId,
+              endpointEquipmentName: endHop?.equipmentName,
+              endpointPortId: endHop?.portId,
+              endpointPortName: endHop?.portName,
+            });
+          }
+          outHops.push({
+            kind: "wireless_ap",
+            siteId: eq.siteId,
+            siteName: getSiteName(eq.siteId),
+            title: `${eq.name} (PtMP AP)`,
+            subtitle: `${wirelessStations.length} connected stations`,
+            equipmentId: eq.id,
+            equipmentName: eq.name,
+            wirelessStations,
+          });
         }
       }
     }

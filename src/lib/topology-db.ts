@@ -128,6 +128,38 @@ export async function loadNetworkOverview(scenarioId: number | null = null) {
       strandCount: removedStrandCountByCable.get(c.id) ?? 0,
       isIntraSite: isIntraSiteCable(c),
     })),
+    wirelessLinks: (projected.wirelessLinks ?? []).map((wl) => {
+      const apEq = projected.equipment.find((e) => e.id === wl.apEquipmentId);
+      const stEq = projected.equipment.find((e) => e.id === wl.stationEquipmentId);
+      return {
+        ...wl,
+        apSiteId: apEq?.siteId ?? null,
+        stationSiteId: stEq?.siteId ?? null,
+        apEquipmentName: apEq?.name ?? `#${wl.apEquipmentId}`,
+        stationEquipmentName: stEq?.name ?? `#${wl.stationEquipmentId}`,
+        ssid: apEq?.ssid || stEq?.ssid || null,
+        frequency: apEq?.frequency || stEq?.frequency || null,
+        channelWidth: apEq?.channelWidth || stEq?.channelWidth || null,
+        changeStatus: projected.addedIds.wirelessLinks.has(wl.id)
+          ? ("added" as const)
+          : undefined,
+      };
+    }),
+    removedWirelessLinks: projected.removedLiveRows.wirelessLinks.map((wl) => {
+      const apEq =
+        projected.equipment.find((e) => e.id === wl.apEquipmentId) ??
+        projected.removedLiveRows.equipment.find((e) => e.id === wl.apEquipmentId);
+      const stEq =
+        projected.equipment.find((e) => e.id === wl.stationEquipmentId) ??
+        projected.removedLiveRows.equipment.find((e) => e.id === wl.stationEquipmentId);
+      return {
+        ...wl,
+        apSiteId: apEq?.siteId ?? null,
+        stationSiteId: stEq?.siteId ?? null,
+        apEquipmentName: apEq?.name ?? `#${wl.apEquipmentId}`,
+        stationEquipmentName: stEq?.name ?? `#${wl.stationEquipmentId}`,
+      };
+    }),
   };
 }
 
@@ -646,6 +678,67 @@ export async function loadSiteDetail(
       });
     }
   }
+  for (const wl of projected.removedLiveRows.wirelessLinks) {
+    if (!wl.direct) continue;
+    const apEq = eqMap.get(wl.apEquipmentId) ?? removedEqMap.get(wl.apEquipmentId);
+    const stEq =
+      eqMap.get(wl.stationEquipmentId) ?? removedEqMap.get(wl.stationEquipmentId);
+    if (apEq?.siteId === siteId || stEq?.siteId === siteId) {
+      plannedRemovals.push({
+        changeId: wl.changeId,
+        entityType: "Wireless Link",
+        label: `${wl.name} (${apEq?.name ?? "?"} ↔ ${stEq?.name ?? "?"})`,
+        direct: true,
+      });
+    }
+  }
+
+  const clusterSiteIds = new Set(
+    projected.sites
+      .filter((s) => s.clusterId === siteRow.clusterId)
+      .map((s) => s.id)
+  );
+  const clusterWirelessRadios = projected.equipment
+    .filter((e) => e.type === "wireless_radio" && clusterSiteIds.has(e.siteId))
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .map((e) => ({
+      id: e.id,
+      name: e.name,
+      model: e.model,
+      siteId: e.siteId,
+      siteName: siteMap.get(e.siteId)?.name ?? "Unknown",
+      ssid: e.ssid ?? null,
+      frequency: e.frequency ?? null,
+      wirelessMode: e.wirelessMode ?? null,
+    }));
+
+  const siteWirelessLinks = (projected.wirelessLinks ?? [])
+    .filter((wl) => {
+      const apEq = eqMap.get(wl.apEquipmentId);
+      const stEq = eqMap.get(wl.stationEquipmentId);
+      return apEq?.siteId === siteId || stEq?.siteId === siteId;
+    })
+    .map((wl) => {
+      const apEq = eqMap.get(wl.apEquipmentId);
+      const stEq = eqMap.get(wl.stationEquipmentId);
+      return {
+        ...wl,
+        apEquipmentName: apEq?.name ?? `#${wl.apEquipmentId}`,
+        apSiteId: apEq?.siteId ?? null,
+        apSiteName: apEq ? siteMap.get(apEq.siteId)?.name ?? "Unknown" : "Unknown",
+        stationEquipmentName: stEq?.name ?? `#${wl.stationEquipmentId}`,
+        stationSiteId: stEq?.siteId ?? null,
+        stationSiteName: stEq
+          ? siteMap.get(stEq.siteId)?.name ?? "Unknown"
+          : "Unknown",
+        ssid: apEq?.ssid || stEq?.ssid || null,
+        frequency: apEq?.frequency || stEq?.frequency || null,
+        channelWidth: apEq?.channelWidth || stEq?.channelWidth || null,
+        changeStatus: projected.addedIds.wirelessLinks.has(wl.id)
+          ? ("added" as const)
+          : undefined,
+      };
+    });
 
   return {
     activeScenario: scenario
@@ -669,6 +762,8 @@ export async function loadSiteDetail(
     cables: cablesDetailed,
     spliceBoxes: spliceBoxesDetailed,
     equipment: equipmentDetailed,
+    wirelessLinks: siteWirelessLinks,
+    clusterWirelessRadios,
     equipmentTemplates: allTemplates,
     plannedRemovals,
   };

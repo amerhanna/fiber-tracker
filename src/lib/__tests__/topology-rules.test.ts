@@ -8,6 +8,7 @@ import {
   validateConnectionPlacement,
   validateSiteClusterMove,
   validateSplicePlacement,
+  validateWirelessLinkPlacement,
 } from "../topology-rules";
 
 describe("topology-rules", () => {
@@ -700,6 +701,191 @@ describe("topology-rules", () => {
         role: "input",
         connected: true,
         endpointTitle: "Terminates at olt-pop",
+      },
+    ]);
+  });
+
+  it("validates wireless links and traces PtP and PtMP wireless hops", () => {
+    const sitesById = new Map([
+      [1, { id: 1, name: "POP-A", clusterId: 1 }],
+      [2, { id: 2, name: "Tower-B", clusterId: 1 }],
+      [3, { id: 3, name: "Tower-C", clusterId: 1 }],
+      [4, { id: 4, name: "Other-Cluster", clusterId: 2 }],
+    ]);
+
+    expect(
+      validateWirelessLinkPlacement(
+        { id: 10, name: "AP-1", type: "wireless_radio", siteId: 1 },
+        { id: 10, name: "AP-1", type: "wireless_radio", siteId: 1 },
+        sitesById,
+        []
+      )
+    ).toMatch(/cannot link to itself/i);
+
+    expect(
+      validateWirelessLinkPlacement(
+        { id: 10, name: "SW-1", type: "switch", siteId: 1 },
+        { id: 11, name: "ST-1", type: "wireless_radio", siteId: 2 },
+        sitesById,
+        []
+      )
+    ).toMatch(/Wireless Radio/i);
+
+    expect(
+      validateWirelessLinkPlacement(
+        { id: 10, name: "AP-1", type: "wireless_radio", siteId: 1 },
+        { id: 12, name: "ST-Other", type: "wireless_radio", siteId: 4 },
+        sitesById,
+        []
+      )
+    ).toMatch(/different clusters/i);
+
+    expect(
+      validateWirelessLinkPlacement(
+        { id: 10, name: "AP-1", type: "wireless_radio", siteId: 1 },
+        { id: 11, name: "ST-1", type: "wireless_radio", siteId: 2 },
+        sitesById,
+        [{ id: 1, apEquipmentId: 10, stationEquipmentId: 11 }]
+      )
+    ).toMatch(/already exists/i);
+
+    // PtP trace: Switch A -> PowerBeam A -> Wireless Link -> PowerBeam B -> Switch B
+    const ptpGraph: TopologyGraph = {
+      sites: new Map([
+        [1, { id: 1, name: "POP-A" }],
+        [2, { id: 2, name: "Tower-B" }],
+      ]),
+      cables: new Map(),
+      strands: new Map(),
+      spliceBoxes: new Map(),
+      splices: [],
+      equipment: new Map([
+        [1, { id: 1, siteId: 1, name: "SW-A", type: "switch" }],
+        [
+          2,
+          {
+            id: 2,
+            siteId: 1,
+            name: "PBE-A",
+            type: "wireless_radio",
+            ssid: "PtP-AB",
+            frequency: "5800 MHz",
+            channelWidth: "40 MHz",
+          },
+        ],
+        [
+          3,
+          {
+            id: 3,
+            siteId: 2,
+            name: "PBE-B",
+            type: "wireless_radio",
+            ssid: "PtP-AB",
+            frequency: "5800 MHz",
+            channelWidth: "40 MHz",
+          },
+        ],
+        [4, { id: 4, siteId: 2, name: "SW-B", type: "switch" }],
+      ]),
+      ports: new Map([
+        [10, { id: 10, equipmentId: 1, name: "eth1", portType: "ethernet" }],
+        [20, { id: 20, equipmentId: 2, name: "eth0", portType: "ethernet" }],
+        [30, { id: 30, equipmentId: 3, name: "eth0", portType: "ethernet" }],
+        [40, { id: 40, equipmentId: 4, name: "eth1", portType: "ethernet" }],
+      ]),
+      connections: [
+        {
+          id: 1,
+          siteId: 1,
+          portAId: 10,
+          kind: "port",
+          strandId: null,
+          cableId: null,
+          portBId: 20,
+          externalText: null,
+          label: null,
+        },
+        {
+          id: 2,
+          siteId: 2,
+          portAId: 30,
+          kind: "port",
+          strandId: null,
+          cableId: null,
+          portBId: 40,
+          externalText: null,
+          label: null,
+        },
+      ],
+      wirelessLinks: [
+        {
+          id: 100,
+          name: "Backhaul POP-A ↔ Tower-B",
+          apEquipmentId: 2,
+          stationEquipmentId: 3,
+        },
+      ],
+    };
+
+    const ptpHops = traceFromStart(ptpGraph, { type: "port", id: 10 });
+    expect(ptpHops.map((h) => h.kind)).toEqual([
+      "port",
+      "port",
+      "wireless_link",
+      "port",
+      "port",
+    ]);
+    expect(ptpHops[2]).toMatchObject({
+      kind: "wireless_link",
+      isInterSite: true,
+      farSiteId: 2,
+      farSiteName: "Tower-B",
+      title: "Backhaul POP-A ↔ Tower-B",
+      subtitle: "SSID: PtP-AB · 5800 MHz · 40 MHz",
+    });
+
+    // PtMP trace from AP with 2 stations produces wireless_ap summary hop
+    ptpGraph.sites.set(3, { id: 3, name: "Tower-C" });
+    ptpGraph.equipment.set(5, {
+      id: 5,
+      siteId: 3,
+      name: "NS-C",
+      type: "wireless_radio",
+    });
+    ptpGraph.equipment.set(6, { id: 6, siteId: 3, name: "SW-C", type: "switch" });
+    ptpGraph.ports.set(50, { id: 50, equipmentId: 5, name: "eth0", portType: "ethernet" });
+    ptpGraph.ports.set(60, { id: 60, equipmentId: 6, name: "eth1", portType: "ethernet" });
+    ptpGraph.connections.push({
+      id: 3,
+      siteId: 3,
+      portAId: 50,
+      kind: "port",
+      strandId: null,
+      cableId: null,
+      portBId: 60,
+      externalText: null,
+      label: null,
+    });
+    ptpGraph.wirelessLinks!.push({
+      id: 101,
+      name: "PtMP POP-A ↔ Tower-C",
+      apEquipmentId: 2,
+      stationEquipmentId: 5,
+    });
+
+    const ptmpHops = traceFromStart(ptpGraph, { type: "port", id: 10 });
+    expect(ptmpHops.map((h) => h.kind)).toEqual(["port", "port", "wireless_ap"]);
+    expect(ptmpHops[2].wirelessStations).toHaveLength(2);
+    expect(ptmpHops[2].wirelessStations).toMatchObject([
+      {
+        stationEquipmentName: "PBE-B",
+        connected: true,
+        endpointEquipmentName: "SW-B",
+      },
+      {
+        stationEquipmentName: "NS-C",
+        connected: true,
+        endpointEquipmentName: "SW-C",
       },
     ]);
   });

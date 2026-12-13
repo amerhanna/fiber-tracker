@@ -14,6 +14,7 @@ import {
   spliceBoxes,
   splices,
   users,
+  wirelessLinks,
 } from "@/db/schema";
 import {
   AddCablePayload,
@@ -24,6 +25,7 @@ import {
   AddSpliceBoxPayload,
   AddSplicePayload,
   AddStrandPayload,
+  AddWirelessLinkPayload,
   buildScenarioDiffSummary,
   findDependentChangeIds,
   findPlannedDependentsOfLiveRemoval,
@@ -167,6 +169,7 @@ export async function loadLiveNetworkSnapshot(
     allEq,
     allPorts,
     allConns,
+    allWirelessLinks,
   ] = await Promise.all([
     txOrDb.select().from(clusters).orderBy(asc(clusters.name)),
     txOrDb.select().from(sites).orderBy(asc(sites.name)),
@@ -183,6 +186,7 @@ export async function loadLiveNetworkSnapshot(
       .from(equipmentPorts)
       .orderBy(asc(equipmentPorts.sortOrder), asc(equipmentPorts.id)),
     txOrDb.select().from(connections).orderBy(asc(connections.id)),
+    txOrDb.select().from(wirelessLinks).orderBy(asc(wirelessLinks.name)),
   ]);
 
   return {
@@ -234,7 +238,16 @@ export async function loadLiveNetworkSnapshot(
       model: e.model,
       addressable: e.addressable,
       ipAddress: e.ipAddress,
+      subnetMask: e.subnetMask,
+      gateway: e.gateway,
       macAddress: e.macAddress,
+      antennaPower: e.antennaPower,
+      wirelessMode: e.wirelessMode,
+      ssid: e.ssid,
+      encryption: e.encryption,
+      frequency: e.frequency,
+      channelWidth: e.channelWidth,
+      countryCode: e.countryCode,
       notes: e.notes,
     })),
     ports: allPorts.map((p) => ({
@@ -256,6 +269,13 @@ export async function loadLiveNetworkSnapshot(
       portBId: c.portBId,
       externalText: c.externalText,
       label: c.label,
+    })),
+    wirelessLinks: allWirelessLinks.map((wl) => ({
+      id: wl.id,
+      name: wl.name,
+      apEquipmentId: wl.apEquipmentId,
+      stationEquipmentId: wl.stationEquipmentId,
+      notes: wl.notes,
     })),
   };
 }
@@ -628,6 +648,9 @@ export async function effectuateScenario(scenarioId: number) {
       if (!isAddOp(ch.opType)) {
         const tid = ch.targetId!;
         switch (ch.opType) {
+          case "remove_wireless_link":
+            await tx.delete(wirelessLinks).where(eq(wirelessLinks.id, tid));
+            break;
           case "remove_connection":
             await tx.delete(connections).where(eq(connections.id, tid));
             break;
@@ -759,14 +782,24 @@ export async function effectuateScenario(scenarioId: number) {
         case "add_equipment": {
           const p = raw as unknown as AddEquipmentPayload;
           const addressable = Boolean(p.addressable);
+          const hasNet = addressable || p.type === "wireless_radio";
           const [res] = await tx.insert(equipment).values({
             siteId: resolveRef(p.siteId),
             name: p.name,
             type: p.type as typeof equipment.$inferInsert.type,
             model: p.model ?? null,
             addressable,
-            ipAddress: addressable ? p.ipAddress ?? null : null,
-            macAddress: addressable ? p.macAddress ?? null : null,
+            ipAddress: hasNet ? p.ipAddress ?? null : null,
+            subnetMask: hasNet ? p.subnetMask ?? null : null,
+            gateway: hasNet ? p.gateway ?? null : null,
+            macAddress: hasNet ? p.macAddress ?? null : null,
+            antennaPower: p.antennaPower ?? null,
+            wirelessMode: p.wirelessMode ?? null,
+            ssid: p.ssid ?? null,
+            encryption: p.encryption ?? null,
+            frequency: p.frequency ?? null,
+            channelWidth: p.channelWidth ?? null,
+            countryCode: p.countryCode ?? null,
             notes: p.notes ?? null,
           });
           idMap.set(-ch.id, res.insertId);
@@ -890,6 +923,17 @@ export async function effectuateScenario(scenarioId: number) {
             portBId: p.kind === "port" && p.portBId ? resolveRef(p.portBId) : null,
             externalText: p.kind === "external" ? p.externalText ?? null : null,
             label: p.label ?? null,
+          });
+          idMap.set(-ch.id, res.insertId);
+          break;
+        }
+        case "add_wireless_link": {
+          const p = raw as unknown as AddWirelessLinkPayload;
+          const [res] = await tx.insert(wirelessLinks).values({
+            name: p.name,
+            apEquipmentId: resolveRef(p.apEquipmentId),
+            stationEquipmentId: resolveRef(p.stationEquipmentId),
+            notes: p.notes ?? null,
           });
           idMap.set(-ch.id, res.insertId);
           break;

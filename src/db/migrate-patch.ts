@@ -200,7 +200,10 @@ async function main() {
       "ALTER TABLE `cables` MODIFY COLUMN `category` enum('fiber','fiber_patch','pigtail','ethernet','other') NOT NULL DEFAULT 'fiber'"
     );
     await conn.query(
-      "ALTER TABLE `equipment` MODIFY COLUMN `type` enum('switch','media_converter','router','olt','ont','splitter','patch_panel','consumer_device','other') NOT NULL DEFAULT 'other'"
+      "ALTER TABLE `equipment` MODIFY COLUMN `type` enum('switch','media_converter','router','olt','ont','splitter','patch_panel','wireless_radio','consumer_device','other') NOT NULL DEFAULT 'other'"
+    );
+    await conn.query(
+      "ALTER TABLE `equipment_templates` MODIFY COLUMN `type` enum('switch','media_converter','router','olt','ont','splitter','patch_panel','wireless_radio','consumer_device','other') NOT NULL DEFAULT 'other'"
     );
     await conn.query(
       "ALTER TABLE `equipment_ports` MODIFY COLUMN `port_type` enum('fiber','direct_fiber','fiber_pair','ethernet','sfp','other') NOT NULL DEFAULT 'ethernet'"
@@ -232,6 +235,45 @@ async function main() {
         "ALTER TABLE `connections` ADD CONSTRAINT `connections_cable_id_cables_id_fk` FOREIGN KEY (`cable_id`) REFERENCES `cables`(`id`) ON DELETE CASCADE ON UPDATE NO ACTION"
       );
     }
+
+    // 3b. Add wireless & network columns to equipment if missing
+    const eqWirelessCols: Array<[string, string]> = [
+      ["subnet_mask", "varchar(64) NULL AFTER `ip_address`"],
+      ["gateway", "varchar(64) NULL AFTER `subnet_mask`"],
+      ["antenna_power", "varchar(32) NULL AFTER `mac_address`"],
+      ["wireless_mode", "varchar(64) NULL AFTER `antenna_power`"],
+      ["ssid", "varchar(128) NULL AFTER `wireless_mode`"],
+      ["encryption", "varchar(64) NULL AFTER `ssid`"],
+      ["frequency", "varchar(32) NULL AFTER `encryption`"],
+      ["channel_width", "varchar(32) NULL AFTER `frequency`"],
+      ["country_code", "varchar(32) NULL AFTER `channel_width`"],
+    ];
+    for (const [colName, colDef] of eqWirelessCols) {
+      const [foundCol] = await conn.query<mysql.RowDataPacket[]>(
+        "SHOW COLUMNS FROM `equipment` LIKE ?",
+        [colName]
+      );
+      if (foundCol.length === 0) {
+        await conn.query(`ALTER TABLE \`equipment\` ADD COLUMN \`${colName}\` ${colDef}`);
+      }
+    }
+
+    // 3c. Create wireless_links table if missing
+    await conn.query(`
+      CREATE TABLE IF NOT EXISTS \`wireless_links\` (
+        \`id\` int NOT NULL AUTO_INCREMENT,
+        \`name\` varchar(128) NOT NULL,
+        \`ap_equipment_id\` int NOT NULL,
+        \`station_equipment_id\` int NOT NULL,
+        \`notes\` text NULL,
+        \`created_at\` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        \`updated_at\` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        PRIMARY KEY (\`id\`),
+        UNIQUE KEY \`wireless_links_pair_idx\` (\`ap_equipment_id\`, \`station_equipment_id\`),
+        CONSTRAINT \`wireless_links_ap_fk\` FOREIGN KEY (\`ap_equipment_id\`) REFERENCES \`equipment\`(\`id\`) ON DELETE CASCADE,
+        CONSTRAINT \`wireless_links_station_fk\` FOREIGN KEY (\`station_equipment_id\`) REFERENCES \`equipment\`(\`id\`) ON DELETE CASCADE
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
 
     // 4. Create clusters table & add sites.cluster_id / map_x / map_y if missing
     await conn.query(`

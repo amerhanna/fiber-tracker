@@ -12,6 +12,7 @@ import {
   GitMerge,
   MapPin,
   Plug,
+  Radio,
 } from "lucide-react";
 import type { SplitterPortSummary, TraceHop } from "@/lib/topology-rules";
 import { isLightHex } from "@/lib/colors";
@@ -40,6 +41,10 @@ function getKindMeta(kind: TraceHop["kind"], isInterSite?: boolean) {
       return { label: "Bridge", badgeClass: "bg-indigo-100 text-indigo-800" };
     case "splitter":
       return { label: "Splitter", badgeClass: "bg-purple-100 text-purple-800" };
+    case "wireless_link":
+      return { label: "Wireless", badgeClass: "bg-violet-100 text-violet-800" };
+    case "wireless_ap":
+      return { label: "PtMP AP", badgeClass: "bg-violet-100 text-violet-800" };
     case "cable_strand":
       return { label: "Fiber", badgeClass: "bg-slate-200 text-slate-700" };
     case "cable":
@@ -113,6 +118,9 @@ function HopIcon({ hop }: { hop: TraceHop }) {
   }
   if (hop.kind === "device_bridge" || hop.kind === "splitter") {
     return <GitMerge className="h-3.5 w-3.5 text-purple-600" />;
+  }
+  if (hop.kind === "wireless_link" || hop.kind === "wireless_ap") {
+    return <Radio className="h-3.5 w-3.5 text-violet-600" />;
   }
   if (hop.kind === "cable_strand") {
     const hex = hop.colorHex || "#64748b";
@@ -400,6 +408,72 @@ function SplitterCard({
   );
 }
 
+function WirelessApCard({
+  hop,
+  onClose,
+  compactWidth,
+}: {
+  hop: TraceHop;
+  onClose: () => void;
+  compactWidth: boolean;
+}) {
+  const stations = hop.wirelessStations ?? [];
+  return (
+    <div
+      className={`flex flex-col gap-1.5 rounded-lg border border-violet-200 bg-white p-2.5 shadow-2xs ${
+        compactWidth ? "w-[260px] shrink-0" : "w-full"
+      }`}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded border border-violet-200 bg-violet-50">
+            <Radio className="h-3.5 w-3.5 text-violet-600" />
+          </span>
+          <Link
+            href={hop.equipmentId ? `/equipment?eq=${hop.equipmentId}` : "#"}
+            onClick={onClose}
+            className="text-xs font-semibold text-blue-700 hover:underline truncate"
+          >
+            {hop.title}
+          </Link>
+        </div>
+        <span className="shrink-0 rounded bg-violet-100 px-1.5 py-0.5 text-[10px] font-semibold text-violet-800">
+          PtMP AP
+        </span>
+      </div>
+      {stations.length > 0 ? (
+        <ul className="divide-y divide-slate-100 rounded-md border border-slate-200 bg-slate-50/70">
+          {stations.map((st) => (
+            <li
+              key={st.linkId}
+              className="flex flex-col gap-0.5 px-2 py-1 text-[11px] leading-tight"
+            >
+              <div className="flex items-center justify-between gap-1">
+                <Link
+                  href={`/equipment?eq=${st.stationEquipmentId}`}
+                  onClick={onClose}
+                  className="font-mono font-semibold text-violet-800 hover:underline truncate"
+                >
+                  {st.stationEquipmentName}
+                </Link>
+                <span className="text-[10px] text-slate-500 shrink-0">
+                  @ {st.stationSiteName}
+                </span>
+              </div>
+              <div className="text-slate-600">
+                →{" "}
+                {st.connected
+                  ? st.endpointTitle ?? "Connected"
+                  : "No wired endpoint"}
+              </div>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  );
+}
+
 function HopCard({
   hop,
   onClose,
@@ -412,6 +486,15 @@ function HopCard({
   if (hop.kind === "splitter") {
     return (
       <SplitterCard
+        hop={hop}
+        onClose={onClose}
+        compactWidth={compactWidth}
+      />
+    );
+  }
+  if (hop.kind === "wireless_ap") {
+    return (
+      <WirelessApCard
         hop={hop}
         onClose={onClose}
         compactWidth={compactWidth}

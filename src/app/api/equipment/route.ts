@@ -29,7 +29,16 @@ const createEquipmentSchema = z.object({
   model: z.string().trim().max(128).optional().nullable(),
   addressable: z.boolean().default(false),
   ipAddress: z.string().trim().max(64).optional().nullable(),
+  subnetMask: z.string().trim().max(64).optional().nullable(),
+  gateway: z.string().trim().max(64).optional().nullable(),
   macAddress: z.string().trim().max(32).optional().nullable(),
+  antennaPower: z.string().trim().max(32).optional().nullable(),
+  wirelessMode: z.string().trim().max(64).optional().nullable(),
+  ssid: z.string().trim().max(128).optional().nullable(),
+  encryption: z.string().trim().max(64).optional().nullable(),
+  frequency: z.string().trim().max(32).optional().nullable(),
+  channelWidth: z.string().trim().max(32).optional().nullable(),
+  countryCode: z.string().trim().max(32).optional().nullable(),
   notes: z.string().trim().max(2000).optional().nullable(),
   ports: z
     .array(
@@ -159,6 +168,8 @@ export async function POST(req: NextRequest) {
         seenPortNames.add(key);
       }
 
+      const hasNet = body.addressable || body.type === "wireless_radio";
+      const isWireless = body.type === "wireless_radio";
       const created = await db.transaction(async (tx) => {
         const { virtualId: eqId } = await insertScenarioChange(
           {
@@ -169,9 +180,18 @@ export async function POST(req: NextRequest) {
               name: body.name,
               type: body.type,
               model: body.model || null,
-              addressable: body.addressable,
-              ipAddress: body.addressable ? body.ipAddress || null : null,
-              macAddress: body.addressable ? body.macAddress || null : null,
+              addressable: hasNet,
+              ipAddress: hasNet ? body.ipAddress || null : null,
+              subnetMask: hasNet ? body.subnetMask || null : null,
+              gateway: hasNet ? body.gateway || null : null,
+              macAddress: hasNet ? body.macAddress || null : null,
+              antennaPower: isWireless ? body.antennaPower || null : null,
+              wirelessMode: isWireless ? body.wirelessMode || null : null,
+              ssid: isWireless ? body.ssid || null : null,
+              encryption: isWireless ? body.encryption || null : null,
+              frequency: isWireless ? body.frequency || null : null,
+              channelWidth: isWireless ? body.channelWidth || null : null,
+              countryCode: isWireless ? body.countryCode || null : null,
               notes: body.notes || null,
             },
             userId: current.user.id,
@@ -214,9 +234,18 @@ export async function POST(req: NextRequest) {
           name: body.name,
           type: body.type,
           model: body.model || null,
-          addressable: body.addressable,
-          ipAddress: body.addressable ? body.ipAddress || null : null,
-          macAddress: body.addressable ? body.macAddress || null : null,
+          addressable: hasNet,
+          ipAddress: hasNet ? body.ipAddress || null : null,
+          subnetMask: hasNet ? body.subnetMask || null : null,
+          gateway: hasNet ? body.gateway || null : null,
+          macAddress: hasNet ? body.macAddress || null : null,
+          antennaPower: isWireless ? body.antennaPower || null : null,
+          wirelessMode: isWireless ? body.wirelessMode || null : null,
+          ssid: isWireless ? body.ssid || null : null,
+          encryption: isWireless ? body.encryption || null : null,
+          frequency: isWireless ? body.frequency || null : null,
+          channelWidth: isWireless ? body.channelWidth || null : null,
+          countryCode: isWireless ? body.countryCode || null : null,
           notes: body.notes || null,
           changeStatus: "added" as const,
           ports: createdPorts,
@@ -235,14 +264,25 @@ export async function POST(req: NextRequest) {
       .limit(1);
     if (!site) return jsonError("Site not found", 404);
 
+    const hasNet = body.addressable || body.type === "wireless_radio";
+    const isWireless = body.type === "wireless_radio";
     const [res] = await db.insert(equipment).values({
       siteId: body.siteId,
       name: body.name,
       type: body.type,
       model: body.model || null,
-      addressable: body.addressable,
-      ipAddress: body.addressable ? body.ipAddress || null : null,
-      macAddress: body.addressable ? body.macAddress || null : null,
+      addressable: hasNet,
+      ipAddress: hasNet ? body.ipAddress || null : null,
+      subnetMask: hasNet ? body.subnetMask || null : null,
+      gateway: hasNet ? body.gateway || null : null,
+      macAddress: hasNet ? body.macAddress || null : null,
+      antennaPower: isWireless ? body.antennaPower || null : null,
+      wirelessMode: isWireless ? body.wirelessMode || null : null,
+      ssid: isWireless ? body.ssid || null : null,
+      encryption: isWireless ? body.encryption || null : null,
+      frequency: isWireless ? body.frequency || null : null,
+      channelWidth: isWireless ? body.channelWidth || null : null,
+      countryCode: isWireless ? body.countryCode || null : null,
       notes: body.notes || null,
     });
     const eqId = res.insertId;

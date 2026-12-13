@@ -12,6 +12,7 @@ export const DEFAULT_EQUIPMENT_TEMPLATES: Array<{
     | "ont"
     | "splitter"
     | "patch_panel"
+    | "wireless_radio"
     | "consumer_device"
     | "other";
   model: string;
@@ -87,6 +88,47 @@ export const DEFAULT_EQUIPMENT_TEMPLATES: Array<{
       })),
     ],
     notes: "1:16 passive optical splitter",
+  },
+  {
+    name: "Ubiquiti PowerBeam 5AC",
+    type: "wireless_radio",
+    model: "PBE-5AC-Gen2",
+    addressable: true,
+    defaultPorts: [
+      { name: "eth0", portType: "ethernet", colorHex: "#eab308" },
+    ],
+    notes: "Ubiquiti airMAX PowerBeam 5AC Gen2 PtP/PtMP bridge",
+  },
+  {
+    name: "Ubiquiti NanoStation 5AC",
+    type: "wireless_radio",
+    model: "NS-5AC",
+    addressable: true,
+    defaultPorts: [
+      { name: "eth0", portType: "ethernet", colorHex: "#eab308" },
+      { name: "eth1", portType: "ethernet", colorHex: "#eab308" },
+    ],
+    notes: "Ubiquiti airMAX NanoStation 5AC with dual Ethernet ports",
+  },
+  {
+    name: "MikroTik LHG 5 ac",
+    type: "wireless_radio",
+    model: "RBLHGG-5acD",
+    addressable: true,
+    defaultPorts: [
+      { name: "ether1", portType: "ethernet", colorHex: "#eab308" },
+    ],
+    notes: "MikroTik LHG 5 ac 5GHz grid antenna bridge",
+  },
+  {
+    name: "MikroTik SXTsq 5 ac",
+    type: "wireless_radio",
+    model: "RBSXTsqG-5acD",
+    addressable: true,
+    defaultPorts: [
+      { name: "ether1", portType: "ethernet", colorHex: "#eab308" },
+    ],
+    notes: "MikroTik SXTsq 5 ac compact 5GHz wireless bridge",
   },
 ];
 

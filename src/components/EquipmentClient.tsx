@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Cpu, Pencil, Plus, Route, Search, Trash2 } from "lucide-react";
+import { Cpu, Pencil, Plus, Radio, Route, Search, Trash2 } from "lucide-react";
 import { equipmentTypes, portTypes } from "@/db/schema";
 import { formatEquipmentType, formatPortType } from "@/lib/colors";
 import type { PortConnectionDetail } from "@/lib/topology-db";
@@ -18,6 +18,11 @@ import {
 } from "./PortBuilder";
 import { PortColorSelect, PortIcon } from "./PortIcon";
 import { TraceModal } from "./TraceModal";
+import {
+  EMPTY_WIRELESS_CONFIG,
+  WirelessConfigFields,
+  WirelessConfigValues,
+} from "./WirelessConfigFields";
 
 interface EquipmentPortRow {
   id: number;
@@ -37,7 +42,16 @@ interface EquipmentRow {
   model: string | null;
   addressable: boolean;
   ipAddress: string | null;
+  subnetMask?: string | null;
+  gateway?: string | null;
   macAddress: string | null;
+  antennaPower?: string | null;
+  wirelessMode?: string | null;
+  ssid?: string | null;
+  encryption?: string | null;
+  frequency?: string | null;
+  channelWidth?: string | null;
+  countryCode?: string | null;
   notes?: string | null;
   changeStatus?: "added";
   ports: EquipmentPortRow[];
@@ -73,8 +87,9 @@ export function EquipmentClient({
   const [type, setType] = useState<(typeof equipmentTypes)[number]>("switch");
   const [model, setModel] = useState("");
   const [addressable, setAddressable] = useState(false);
-  const [ipAddress, setIpAddress] = useState("");
-  const [macAddress, setMacAddress] = useState("");
+  const [netWireless, setNetWireless] = useState<WirelessConfigValues>(
+    EMPTY_WIRELESS_CONFIG
+  );
   const [notes, setNotes] = useState("");
   const [portGroups, setPortGroups] = useState<PortGroupRow[]>(() =>
     createDefaultPortGroups()
@@ -115,8 +130,7 @@ export function EquipmentClient({
     setType("switch");
     setModel("");
     setAddressable(false);
-    setIpAddress("");
-    setMacAddress("");
+    setNetWireless(EMPTY_WIRELESS_CONFIG);
     setNotes("");
     setPortGroups(createDefaultPortGroups());
     setError(null);
@@ -128,16 +142,15 @@ export function EquipmentClient({
     const tpl = templates.find((t) => String(t.id) === tplIdStr);
     if (!tpl) {
       setAddressable(false);
-      setIpAddress("");
-      setMacAddress("");
+      setNetWireless(EMPTY_WIRELESS_CONFIG);
       return;
     }
     setType(tpl.type as (typeof equipmentTypes)[number]);
     setModel(tpl.model ?? "");
-    setAddressable(tpl.addressable);
-    if (!tpl.addressable) {
-      setIpAddress("");
-      setMacAddress("");
+    const nextAddr = tpl.addressable || tpl.type === "wireless_radio";
+    setAddressable(nextAddr);
+    if (!nextAddr) {
+      setNetWireless(EMPTY_WIRELESS_CONFIG);
     }
     setPortGroups(portDefsToGroups(tpl.defaultPorts));
   }
@@ -148,9 +161,20 @@ export function EquipmentClient({
     setName(eq.name);
     setType(eq.type as (typeof equipmentTypes)[number]);
     setModel(eq.model ?? "");
-    setAddressable(eq.addressable);
-    setIpAddress(eq.ipAddress ?? "");
-    setMacAddress(eq.macAddress ?? "");
+    setAddressable(eq.addressable || eq.type === "wireless_radio");
+    setNetWireless({
+      ipAddress: eq.ipAddress ?? "",
+      subnetMask: eq.subnetMask ?? "",
+      gateway: eq.gateway ?? "",
+      macAddress: eq.macAddress ?? "",
+      antennaPower: eq.antennaPower ?? "",
+      wirelessMode: eq.wirelessMode ?? "bridge",
+      ssid: eq.ssid ?? "",
+      encryption: eq.encryption ?? "WPA2-AES",
+      frequency: eq.frequency ?? "",
+      channelWidth: eq.channelWidth ?? "40 MHz",
+      countryCode: eq.countryCode ?? "",
+    });
     setNotes(eq.notes ?? "");
     setAddPortName("");
     setAddPortType("ethernet");
@@ -164,6 +188,21 @@ export function EquipmentClient({
     setSaving(true);
     setError(null);
     try {
+      const hasNet = addressable || type === "wireless_radio";
+      const isWireless = type === "wireless_radio";
+      const netPayload = {
+        ipAddress: hasNet ? netWireless.ipAddress || null : null,
+        subnetMask: hasNet ? netWireless.subnetMask || null : null,
+        gateway: hasNet ? netWireless.gateway || null : null,
+        macAddress: hasNet ? netWireless.macAddress || null : null,
+        antennaPower: isWireless ? netWireless.antennaPower || null : null,
+        wirelessMode: isWireless ? netWireless.wirelessMode || null : null,
+        ssid: isWireless ? netWireless.ssid || null : null,
+        encryption: isWireless ? netWireless.encryption || null : null,
+        frequency: isWireless ? netWireless.frequency || null : null,
+        channelWidth: isWireless ? netWireless.channelWidth || null : null,
+        countryCode: isWireless ? netWireless.countryCode || null : null,
+      };
       if (editing) {
         const res = await fetch(`/api/equipment/${editing.id}`, {
           method: "PATCH",
@@ -173,8 +212,7 @@ export function EquipmentClient({
             name,
             type,
             model: model || null,
-            ipAddress: addressable ? ipAddress || null : null,
-            macAddress: addressable ? macAddress || null : null,
+            ...netPayload,
             notes: notes || null,
           }),
         });
@@ -198,9 +236,8 @@ export function EquipmentClient({
           name,
           type,
           model: model || null,
-          addressable,
-          ipAddress: addressable ? ipAddress || null : null,
-          macAddress: addressable ? macAddress || null : null,
+          addressable: hasNet,
+          ...netPayload,
           notes: notes || null,
           ports,
         }),
@@ -365,7 +402,11 @@ export function EquipmentClient({
               >
                 <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
                   <div className="flex flex-wrap items-center gap-2">
-                    <Cpu className="h-4 w-4 text-blue-600" />
+                    {eq.type === "wireless_radio" ? (
+                      <Radio className="h-4 w-4 text-violet-600" />
+                    ) : (
+                      <Cpu className="h-4 w-4 text-blue-600" />
+                    )}
                     <span className="font-mono text-sm font-bold text-slate-900">
                       {eq.name}
                     </span>
@@ -383,11 +424,36 @@ export function EquipmentClient({
                     {eq.ipAddress ? (
                       <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[11px] text-slate-700">
                         IP: {eq.ipAddress}
+                        {eq.subnetMask ? ` / ${eq.subnetMask}` : ""}
+                      </span>
+                    ) : null}
+                    {eq.gateway ? (
+                      <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[11px] text-slate-700">
+                        GW: {eq.gateway}
                       </span>
                     ) : null}
                     {eq.macAddress ? (
                       <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[11px] text-slate-700">
                         MAC: {eq.macAddress}
+                      </span>
+                    ) : null}
+                    {eq.type === "wireless_radio" && eq.ssid ? (
+                      <span className="rounded bg-violet-100 px-2 py-0.5 font-mono text-[11px] font-medium text-violet-800">
+                        SSID: {eq.ssid}
+                      </span>
+                    ) : null}
+                    {eq.type === "wireless_radio" && (eq.frequency || eq.channelWidth) ? (
+                      <span className="rounded bg-violet-50 px-2 py-0.5 font-mono text-[11px] text-violet-700">
+                        {[eq.frequency, eq.channelWidth, eq.antennaPower]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </span>
+                    ) : null}
+                    {eq.type === "wireless_radio" && eq.wirelessMode ? (
+                      <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] text-slate-600">
+                        {eq.wirelessMode}
+                        {eq.encryption ? ` · ${eq.encryption}` : ""}
+                        {eq.countryCode ? ` · ${eq.countryCode}` : ""}
                       </span>
                     ) : null}
                     <Link
@@ -502,40 +568,15 @@ export function EquipmentClient({
               {error}
             </p>
           ) : null}
-          {addressable ? (
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label
-                  htmlFor="geq-ip"
-                  className="block text-xs font-medium text-slate-700 mb-1"
-                >
-                  IP Address (optional)
-                </label>
-                <input
-                  id="geq-ip"
-                  value={ipAddress}
-                  onChange={(e) => setIpAddress(e.target.value)}
-                  placeholder="e.g. 192.168.1.10"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm"
-                />
-              </div>
-              <div>
-                <label
-                  htmlFor="geq-mac"
-                  className="block text-xs font-medium text-slate-700 mb-1"
-                >
-                  MAC Address (optional)
-                </label>
-                <input
-                  id="geq-mac"
-                  value={macAddress}
-                  onChange={(e) => setMacAddress(e.target.value)}
-                  placeholder="e.g. AA:BB:CC:DD:EE:FF"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm"
-                />
-              </div>
-            </div>
-          ) : null}
+          <WirelessConfigFields
+            idPrefix="geq"
+            showNetwork={addressable || type === "wireless_radio"}
+            showWireless={type === "wireless_radio"}
+            values={netWireless}
+            onChange={(patch) =>
+              setNetWireless((prev) => ({ ...prev, ...patch }))
+            }
+          />
 
           {!editing ? (
             <div>
@@ -653,40 +694,15 @@ export function EquipmentClient({
             </div>
           </div>
 
-          {addressable ? (
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label
-                  htmlFor="geq-ip"
-                  className="block text-xs font-medium text-slate-700 mb-1"
-                >
-                  IP Address (optional)
-                </label>
-                <input
-                  id="geq-ip"
-                  value={ipAddress}
-                  onChange={(e) => setIpAddress(e.target.value)}
-                  placeholder="e.g. 192.168.1.10"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm"
-                />
-              </div>
-              <div>
-                <label
-                  htmlFor="geq-mac"
-                  className="block text-xs font-medium text-slate-700 mb-1"
-                >
-                  MAC Address (optional)
-                </label>
-                <input
-                  id="geq-mac"
-                  value={macAddress}
-                  onChange={(e) => setMacAddress(e.target.value)}
-                  placeholder="e.g. AA:BB:CC:DD:EE:FF"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm"
-                />
-              </div>
-            </div>
-          ) : null}
+          <WirelessConfigFields
+            idPrefix="geq"
+            showNetwork={addressable || type === "wireless_radio"}
+            showWireless={type === "wireless_radio"}
+            values={netWireless}
+            onChange={(patch) =>
+              setNetWireless((prev) => ({ ...prev, ...patch }))
+            }
+          />
 
           {!editing ? (
             <PortBuilder groups={portGroups} onChange={setPortGroups} />

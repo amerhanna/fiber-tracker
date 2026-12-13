@@ -101,7 +101,16 @@ export interface SiteDetailData {
     model: string | null;
     addressable: boolean;
     ipAddress: string | null;
+    subnetMask?: string | null;
+    gateway?: string | null;
     macAddress: string | null;
+    antennaPower?: string | null;
+    wirelessMode?: string | null;
+    ssid?: string | null;
+    encryption?: string | null;
+    frequency?: string | null;
+    channelWidth?: string | null;
+    countryCode?: string | null;
     notes: string | null;
     changeStatus?: "added";
     ports: Array<{
@@ -145,6 +154,33 @@ export interface SiteDetailData {
     }>;
   }>;
   equipmentTemplates: EquipmentTemplateRow[];
+  wirelessLinks?: Array<{
+    id: number;
+    name: string;
+    apEquipmentId: number;
+    stationEquipmentId: number;
+    apEquipmentName: string;
+    apSiteId: number | null;
+    apSiteName: string;
+    stationEquipmentName: string;
+    stationSiteId: number | null;
+    stationSiteName: string;
+    ssid: string | null;
+    frequency: string | null;
+    channelWidth: string | null;
+    notes: string | null;
+    changeStatus?: "added";
+  }>;
+  clusterWirelessRadios?: Array<{
+    id: number;
+    name: string;
+    model: string | null;
+    siteId: number;
+    siteName: string;
+    ssid: string | null;
+    frequency: string | null;
+    wirelessMode: string | null;
+  }>;
 }
 
 interface DiagramEdge {

@@ -11,6 +11,7 @@ import {
   validateCableSameCluster,
   validateConnectionPlacement,
   validateSplicePlacement,
+  validateWirelessLinkPlacement,
 } from "./topology-rules";
 
 export interface LiveClusterRow {
@@ -71,7 +72,16 @@ export interface LiveEquipmentRow {
   model: string | null;
   addressable: boolean;
   ipAddress: string | null;
+  subnetMask?: string | null;
+  gateway?: string | null;
   macAddress: string | null;
+  antennaPower?: string | null;
+  wirelessMode?: string | null;
+  ssid?: string | null;
+  encryption?: string | null;
+  frequency?: string | null;
+  channelWidth?: string | null;
+  countryCode?: string | null;
   notes: string | null;
 }
 
@@ -97,6 +107,14 @@ export interface LiveConnectionRow {
   label: string | null;
 }
 
+export interface LiveWirelessLinkRow {
+  id: number;
+  name: string;
+  apEquipmentId: number;
+  stationEquipmentId: number;
+  notes: string | null;
+}
+
 export interface LiveNetworkSnapshot {
   clusters: LiveClusterRow[];
   sites: LiveSiteRow[];
@@ -107,6 +125,7 @@ export interface LiveNetworkSnapshot {
   equipment: LiveEquipmentRow[];
   ports: LivePortRow[];
   connections: LiveConnectionRow[];
+  wirelessLinks?: LiveWirelessLinkRow[];
 }
 
 export interface ScenarioChangeRecord {
@@ -137,7 +156,23 @@ export interface AddEquipmentPayload {
   model?: string | null;
   addressable?: boolean;
   ipAddress?: string | null;
+  subnetMask?: string | null;
+  gateway?: string | null;
   macAddress?: string | null;
+  antennaPower?: string | null;
+  wirelessMode?: string | null;
+  ssid?: string | null;
+  encryption?: string | null;
+  frequency?: string | null;
+  channelWidth?: string | null;
+  countryCode?: string | null;
+  notes?: string | null;
+}
+
+export interface AddWirelessLinkPayload {
+  name: string;
+  apEquipmentId: number;
+  stationEquipmentId: number;
   notes?: string | null;
 }
 
@@ -206,6 +241,7 @@ export interface ProjectedNetworkSnapshot extends LiveNetworkSnapshot {
     spliceBoxes: Set<number>;
     splices: Set<number>;
     connections: Set<number>;
+    wirelessLinks: Set<number>;
   };
   removedLiveMeta: {
     sites: Map<number, RemovalMeta>;
@@ -216,6 +252,7 @@ export interface ProjectedNetworkSnapshot extends LiveNetworkSnapshot {
     spliceBoxes: Map<number, RemovalMeta>;
     splices: Map<number, RemovalMeta>;
     connections: Map<number, RemovalMeta>;
+    wirelessLinks: Map<number, RemovalMeta>;
   };
   removedLiveRows: {
     sites: Array<LiveSiteRow & RemovalMeta>;
@@ -226,6 +263,7 @@ export interface ProjectedNetworkSnapshot extends LiveNetworkSnapshot {
     spliceBoxes: Array<LiveSpliceBoxRow & RemovalMeta>;
     splices: Array<LiveSpliceRow & RemovalMeta>;
     connections: Array<LiveConnectionRow & RemovalMeta>;
+    wirelessLinks: Array<LiveWirelessLinkRow & RemovalMeta>;
   };
   danglingChangeIds: number[];
 }
@@ -248,7 +286,8 @@ export interface ScenarioDiffItem {
     | "strand"
     | "splice_box"
     | "splice"
-    | "connection";
+    | "connection"
+    | "wireless_link";
   title: string;
   subtitle: string;
   siteId: number | null;
@@ -276,6 +315,8 @@ export interface ScenarioBomSummary {
   splicesRemoved: number;
   connectionsAdded: number;
   connectionsRemoved: number;
+  wirelessLinksAdded: number;
+  wirelessLinksRemoved: number;
 }
 
 export interface ScenarioDiffSummary {
@@ -309,6 +350,7 @@ export function projectNetworkSnapshot(
   const removedSpliceBoxes = new Map<number, RemovalMeta>();
   const removedSplices = new Map<number, RemovalMeta>();
   const removedConnections = new Map<number, RemovalMeta>();
+  const removedWirelessLinks = new Map<number, RemovalMeta>();
 
   for (const ch of changes) {
     if (!ch.targetId) continue;
@@ -336,6 +378,9 @@ export function projectNetworkSnapshot(
         break;
       case "remove_connection":
         removedConnections.set(ch.targetId, { changeId: ch.id, direct: true });
+        break;
+      case "remove_wireless_link":
+        removedWirelessLinks.set(ch.targetId, { changeId: ch.id, direct: true });
         break;
     }
   }
@@ -402,6 +447,16 @@ export function projectNetworkSnapshot(
     }
   }
 
+  // Cascade equipment -> wireless links
+  for (const wl of live.wirelessLinks ?? []) {
+    const meta =
+      removedEquipment.get(wl.apEquipmentId) ??
+      removedEquipment.get(wl.stationEquipmentId);
+    if (meta && !removedWirelessLinks.has(wl.id)) {
+      removedWirelessLinks.set(wl.id, { changeId: meta.changeId, direct: false });
+    }
+  }
+
   const sites = live.sites.filter((s) => !removedSites.has(s.id));
   const equipment = live.equipment.filter((e) => !removedEquipment.has(e.id));
   const ports = live.ports.filter((p) => !removedPorts.has(p.id));
@@ -410,6 +465,9 @@ export function projectNetworkSnapshot(
   const spliceBoxes = live.spliceBoxes.filter((b) => !removedSpliceBoxes.has(b.id));
   const splices = live.splices.filter((sp) => !removedSplices.has(sp.id));
   const connections = live.connections.filter((c) => !removedConnections.has(c.id));
+  const wirelessLinks = (live.wirelessLinks ?? []).filter(
+    (wl) => !removedWirelessLinks.has(wl.id)
+  );
 
   const addedIds = {
     sites: new Set<number>(),
@@ -420,6 +478,7 @@ export function projectNetworkSnapshot(
     spliceBoxes: new Set<number>(),
     splices: new Set<number>(),
     connections: new Set<number>(),
+    wirelessLinks: new Set<number>(),
   };
 
   const clusterSet = new Set(live.clusters.map((c) => c.id));
@@ -462,6 +521,7 @@ export function projectNetworkSnapshot(
     }
     const vid = -ch.id;
     const addressable = Boolean(p.addressable);
+    const hasNet = addressable || p.type === "wireless_radio";
     equipment.push({
       id: vid,
       siteId: p.siteId,
@@ -469,8 +529,17 @@ export function projectNetworkSnapshot(
       type: p.type,
       model: p.model ?? null,
       addressable,
-      ipAddress: addressable ? p.ipAddress ?? null : null,
-      macAddress: addressable ? p.macAddress ?? null : null,
+      ipAddress: hasNet ? p.ipAddress ?? null : null,
+      subnetMask: hasNet ? p.subnetMask ?? null : null,
+      gateway: hasNet ? p.gateway ?? null : null,
+      macAddress: hasNet ? p.macAddress ?? null : null,
+      antennaPower: p.antennaPower ?? null,
+      wirelessMode: p.wirelessMode ?? null,
+      ssid: p.ssid ?? null,
+      encryption: p.encryption ?? null,
+      frequency: p.frequency ?? null,
+      channelWidth: p.channelWidth ?? null,
+      countryCode: p.countryCode ?? null,
       notes: p.notes ?? null,
     });
     eqSet.add(vid);
@@ -602,6 +671,24 @@ export function projectNetworkSnapshot(
     addedIds.connections.add(vid);
   }
 
+  for (const ch of changes) {
+    if (ch.opType !== "add_wireless_link") continue;
+    const p = asPayload<AddWirelessLinkPayload>(ch.payload);
+    if (!eqSet.has(p.apEquipmentId) || !eqSet.has(p.stationEquipmentId)) {
+      danglingChangeIds.push(ch.id);
+      continue;
+    }
+    const vid = -ch.id;
+    wirelessLinks.push({
+      id: vid,
+      name: p.name,
+      apEquipmentId: p.apEquipmentId,
+      stationEquipmentId: p.stationEquipmentId,
+      notes: p.notes ?? null,
+    });
+    addedIds.wirelessLinks.add(vid);
+  }
+
   const removedLiveRows = {
     sites: live.sites
       .filter((s) => removedSites.has(s.id))
@@ -627,6 +714,9 @@ export function projectNetworkSnapshot(
     connections: live.connections
       .filter((c) => removedConnections.has(c.id))
       .map((c) => ({ ...c, ...removedConnections.get(c.id)! })),
+    wirelessLinks: (live.wirelessLinks ?? [])
+      .filter((wl) => removedWirelessLinks.has(wl.id))
+      .map((wl) => ({ ...wl, ...removedWirelessLinks.get(wl.id)! })),
   };
 
   return {
@@ -639,6 +729,7 @@ export function projectNetworkSnapshot(
     equipment,
     ports,
     connections,
+    wirelessLinks,
     addedIds,
     removedLiveMeta: {
       sites: removedSites,
@@ -649,6 +740,7 @@ export function projectNetworkSnapshot(
       spliceBoxes: removedSpliceBoxes,
       splices: removedSplices,
       connections: removedConnections,
+      wirelessLinks: removedWirelessLinks,
     },
     removedLiveRows,
     danglingChangeIds,
@@ -699,7 +791,15 @@ export function buildTopologyGraphFromSnapshot(
     equipment: new Map(
       snapshot.equipment.map((e) => [
         e.id,
-        { id: e.id, siteId: e.siteId, name: e.name, type: e.type },
+        {
+          id: e.id,
+          siteId: e.siteId,
+          name: e.name,
+          type: e.type,
+          ssid: e.ssid ?? null,
+          frequency: e.frequency ?? null,
+          channelWidth: e.channelWidth ?? null,
+        },
       ])
     ),
     ports: new Map(
@@ -723,6 +823,13 @@ export function buildTopologyGraphFromSnapshot(
       portBId: c.portBId,
       externalText: c.externalText,
       label: c.label,
+    })),
+    wirelessLinks: (snapshot.wirelessLinks ?? []).map((wl) => ({
+      id: wl.id,
+      name: wl.name,
+      apEquipmentId: wl.apEquipmentId,
+      stationEquipmentId: wl.stationEquipmentId,
+      notes: wl.notes,
     })),
   };
 }
@@ -833,6 +940,7 @@ export function validateScenarioConflicts(
   const liveBoxIds = new Set(live.spliceBoxes.map((b) => b.id));
   const liveSpliceIds = new Set(live.splices.map((sp) => sp.id));
   const liveConnIds = new Set(live.connections.map((c) => c.id));
+  const liveWirelessLinkIds = new Set((live.wirelessLinks ?? []).map((wl) => wl.id));
 
   for (const ch of changes) {
     if (!isRemoveOp(ch.opType)) continue;
@@ -855,6 +963,7 @@ export function validateScenarioConflicts(
       remove_splice_box: liveBoxIds.has(tid),
       remove_splice: liveSpliceIds.has(tid),
       remove_connection: liveConnIds.has(tid),
+      remove_wireless_link: liveWirelessLinkIds.has(tid),
     };
 
     if (!existsMap[ch.opType]) {
@@ -879,6 +988,7 @@ export function validateScenarioConflicts(
     equipment: [...baseProjected.equipment],
     ports: [...baseProjected.ports],
     connections: [...baseProjected.connections],
+    wirelessLinks: [...(baseProjected.wirelessLinks ?? [])],
   };
 
   const clusterSet = new Set(workingSnapshot.clusters.map((c) => c.id));
@@ -1216,6 +1326,45 @@ export function validateScenarioConflicts(
     });
   }
 
+  for (const ch of changes) {
+    if (ch.opType !== "add_wireless_link") continue;
+    const p = asPayload<AddWirelessLinkPayload>(ch.payload);
+    const apEq = workingSnapshot.equipment.find((e) => e.id === p.apEquipmentId);
+    const stEq = workingSnapshot.equipment.find((e) => e.id === p.stationEquipmentId);
+    if (!apEq || !stEq) {
+      conflicts.push({
+        changeId: ch.id,
+        code: "MISSING_WIRELESS_ENDPOINT",
+        message: `Endpoint radio for planned wireless link "${p.name}" no longer exists or was removed.`,
+      });
+      continue;
+    }
+    const siteMap = new Map(
+      workingSnapshot.sites.map((s) => [s.id, { id: s.id, name: s.name, clusterId: s.clusterId }])
+    );
+    const err = validateWirelessLinkPlacement(
+      apEq,
+      stEq,
+      siteMap,
+      workingSnapshot.wirelessLinks ?? []
+    );
+    if (err) {
+      conflicts.push({
+        changeId: ch.id,
+        code: "WIRELESS_LINK_CONFLICT",
+        message: err,
+      });
+      continue;
+    }
+    workingSnapshot.wirelessLinks!.push({
+      id: -ch.id,
+      name: p.name,
+      apEquipmentId: p.apEquipmentId,
+      stationEquipmentId: p.stationEquipmentId,
+      notes: p.notes ?? null,
+    });
+  }
+
   return conflicts;
 }
 
@@ -1268,6 +1417,11 @@ export function findDependentChangeIds(
             (p.strandId ? toDelete.has(-Number(p.strandId)) : false) ||
             (p.cableId ? toDelete.has(-Number(p.cableId)) : false) ||
             (p.portBId ? toDelete.has(-Number(p.portBId)) : false);
+          break;
+        case "add_wireless_link":
+          depends =
+            toDelete.has(-Number(p.apEquipmentId)) ||
+            toDelete.has(-Number(p.stationEquipmentId));
           break;
       }
       if (depends) {
@@ -1385,6 +1539,9 @@ export function buildScenarioDiffSummary(
   const liveBoxById = new Map(live.spliceBoxes.map((b) => [b.id, b]));
   const liveSpliceById = new Map(live.splices.map((sp) => [sp.id, sp]));
   const liveConnById = new Map(live.connections.map((c) => [c.id, c]));
+  const liveWirelessLinkById = new Map(
+    (live.wirelessLinks ?? []).map((wl) => [wl.id, wl])
+  );
 
   const bom: ScenarioBomSummary = {
     sitesAdded: projected.addedIds.sites.size,
@@ -1403,6 +1560,8 @@ export function buildScenarioDiffSummary(
     splicesRemoved: projected.removedLiveRows.splices.length,
     connectionsAdded: projected.addedIds.connections.size,
     connectionsRemoved: projected.removedLiveRows.connections.length,
+    wirelessLinksAdded: projected.addedIds.wirelessLinks.size,
+    wirelessLinksRemoved: projected.removedLiveRows.wirelessLinks.length,
   };
 
   for (const eq of projected.equipment) {
@@ -1590,6 +1749,22 @@ export function buildScenarioDiffSummary(
           });
           break;
         }
+        case "add_wireless_link": {
+          const apEq = eqMap.get(Number(p.apEquipmentId));
+          const stEq = eqMap.get(Number(p.stationEquipmentId));
+          const siteId = apEq?.siteId ?? null;
+          const siteName = siteId ? siteMap.get(siteId)?.name ?? null : null;
+          items.push({
+            ...meta,
+            kind: "add",
+            entityType: "wireless_link",
+            title: `Wireless Link: ${String(p.name ?? "")}`,
+            subtitle: `${apEq?.name ?? "?"} ↔ ${stEq?.name ?? "?"}`,
+            siteId,
+            siteName,
+          });
+          break;
+        }
       }
       continue;
     }
@@ -1726,6 +1901,23 @@ export function buildScenarioDiffSummary(
         });
         break;
       }
+      case "remove_wireless_link": {
+        const wl = liveWirelessLinkById.get(tid);
+        const apEq = wl ? liveEqById.get(wl.apEquipmentId) : null;
+        const stEq = wl ? liveEqById.get(wl.stationEquipmentId) : null;
+        const siteId = apEq?.siteId ?? null;
+        const siteName = siteId ? liveSiteById.get(siteId)?.name ?? null : null;
+        items.push({
+          ...meta,
+          kind: "remove",
+          entityType: "wireless_link",
+          title: `Remove Wireless Link: ${wl?.name ?? `#${tid}`}`,
+          subtitle: wl ? `${apEq?.name ?? "?"} ↔ ${stEq?.name ?? "?"}` : "Missing from live",
+          siteId,
+          siteName,
+        });
+        break;
+      }
     }
   }
 
@@ -1741,6 +1933,7 @@ export function sortChangesForCloneAndApply(
   changes: ScenarioChangeRecord[]
 ): ScenarioChangeRecord[] {
   const order: Record<ScenarioOpType, number> = {
+    remove_wireless_link: 0,
     remove_connection: 1,
     remove_splice: 2,
     remove_strand: 3,
@@ -1757,6 +1950,7 @@ export function sortChangesForCloneAndApply(
     add_splice_box: 14,
     add_splice: 15,
     add_connection: 16,
+    add_wireless_link: 17,
   };
   return [...changes].sort((a, b) => {
     const diff = order[a.opType] - order[b.opType];
@@ -1813,6 +2007,10 @@ export function remapVirtualPayloadIds(
       if (copy.portBId !== undefined && copy.portBId !== null) {
         copy.portBId = mapRef(copy.portBId);
       }
+      break;
+    case "add_wireless_link":
+      copy.apEquipmentId = mapRef(copy.apEquipmentId);
+      copy.stationEquipmentId = mapRef(copy.stationEquipmentId);
       break;
   }
 

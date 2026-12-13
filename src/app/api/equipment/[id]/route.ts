@@ -23,8 +23,18 @@ const updateEquipmentSchema = z.object({
   name: z.string().trim().min(1).max(128).optional(),
   type: z.enum(equipmentTypes).optional(),
   model: z.string().trim().max(128).optional().nullable(),
+  addressable: z.boolean().optional(),
   ipAddress: z.string().trim().max(64).optional().nullable(),
+  subnetMask: z.string().trim().max(64).optional().nullable(),
+  gateway: z.string().trim().max(64).optional().nullable(),
   macAddress: z.string().trim().max(32).optional().nullable(),
+  antennaPower: z.string().trim().max(32).optional().nullable(),
+  wirelessMode: z.string().trim().max(64).optional().nullable(),
+  ssid: z.string().trim().max(128).optional().nullable(),
+  encryption: z.string().trim().max(64).optional().nullable(),
+  frequency: z.string().trim().max(32).optional().nullable(),
+  channelWidth: z.string().trim().max(32).optional().nullable(),
+  countryCode: z.string().trim().max(32).optional().nullable(),
   notes: z.string().trim().max(2000).optional().nullable(),
   siteId: nonZeroInt.optional(),
 });
@@ -91,11 +101,28 @@ export async function PATCH(
               : body.ipAddress !== undefined
               ? body.ipAddress || null
               : prev.ipAddress ?? null,
+            subnetMask: !nextAddr
+              ? null
+              : body.subnetMask !== undefined
+              ? body.subnetMask || null
+              : prev.subnetMask ?? null,
+            gateway: !nextAddr
+              ? null
+              : body.gateway !== undefined
+              ? body.gateway || null
+              : prev.gateway ?? null,
             macAddress: !nextAddr
               ? null
               : body.macAddress !== undefined
               ? body.macAddress || null
               : prev.macAddress ?? null,
+            ...(body.antennaPower !== undefined ? { antennaPower: body.antennaPower || null } : {}),
+            ...(body.wirelessMode !== undefined ? { wirelessMode: body.wirelessMode || null } : {}),
+            ...(body.ssid !== undefined ? { ssid: body.ssid || null } : {}),
+            ...(body.encryption !== undefined ? { encryption: body.encryption || null } : {}),
+            ...(body.frequency !== undefined ? { frequency: body.frequency || null } : {}),
+            ...(body.channelWidth !== undefined ? { channelWidth: body.channelWidth || null } : {}),
+            ...(body.countryCode !== undefined ? { countryCode: body.countryCode || null } : {}),
             ...(body.notes !== undefined ? { notes: body.notes || null } : {}),
             ...(body.siteId !== undefined ? { siteId: body.siteId } : {}),
           };
@@ -119,9 +146,20 @@ export async function PATCH(
     if (body.name !== undefined) updates.name = body.name;
     if (body.type !== undefined) updates.type = body.type;
     if (body.model !== undefined) updates.model = body.model || null;
-    if (existing.addressable) {
+    if (existing.addressable || existing.type === "wireless_radio" || body.type === "wireless_radio") {
       if (body.ipAddress !== undefined) updates.ipAddress = body.ipAddress || null;
+      if (body.subnetMask !== undefined) updates.subnetMask = body.subnetMask || null;
+      if (body.gateway !== undefined) updates.gateway = body.gateway || null;
       if (body.macAddress !== undefined) updates.macAddress = body.macAddress || null;
+    }
+    if (existing.type === "wireless_radio" || body.type === "wireless_radio") {
+      if (body.antennaPower !== undefined) updates.antennaPower = body.antennaPower || null;
+      if (body.wirelessMode !== undefined) updates.wirelessMode = body.wirelessMode || null;
+      if (body.ssid !== undefined) updates.ssid = body.ssid || null;
+      if (body.encryption !== undefined) updates.encryption = body.encryption || null;
+      if (body.frequency !== undefined) updates.frequency = body.frequency || null;
+      if (body.channelWidth !== undefined) updates.channelWidth = body.channelWidth || null;
+      if (body.countryCode !== undefined) updates.countryCode = body.countryCode || null;
     }
     if (body.notes !== undefined) updates.notes = body.notes || null;
     if (body.siteId !== undefined) updates.siteId = body.siteId;
