@@ -2,9 +2,9 @@
 
 Fiber Tracker is a full-stack ISP fiber-optic network, splice-box, and equipment port management application built with Next.js (App Router), React, TypeScript, Tailwind CSS, and Drizzle ORM backed by MySQL. It models clusters, sites, multi-strand cables, fusion splices, equipment ports, and end-to-end optical/copper trace paths behind cookie-based operator authentication.
 
-> **Doc Version:** 1.3.4
-> **Last Updated:** 2026-12-12 10:03 (+02:00)
-> **Architecture Hash:** `sha256:9ada3b5120e0a330`
+> **Doc Version:** 1.3.5
+> **Last Updated:** 2026-12-13 11:02 (+02:00)
+> **Architecture Hash:** `sha256:58e4b5e1afdfc183`
 ## Documentation Versioning
 
 This document carries a content-based fingerprint so staleness can be verified without relying on commit hashes.

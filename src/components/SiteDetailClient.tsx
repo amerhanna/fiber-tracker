@@ -121,7 +121,9 @@ export function SiteDetailClient({
     id: number;
     name: string;
   } | null>(null);
+  const [cableAId, setCableAId] = useState<string>("");
   const [strandAId, setStrandAId] = useState<string>("");
+  const [cableBId, setCableBId] = useState<string>("");
   const [strandBId, setStrandBId] = useState<string>("");
   const [spliceTray, setSpliceTray] = useState("1");
 
@@ -274,6 +276,75 @@ export function SiteDetailClient({
           remote: c.remoteSite?.name ?? "intra-site",
         }))
     );
+
+  // Cables and strands eligible for splicing (excludes already-spliced pigtails)
+  const spliceableCablesHere = detail.cables
+    .filter((c) => c.category === "fiber" || c.category === "pigtail")
+    .map((c) => {
+      const strands = c.strands.filter(
+        (s) =>
+          s.availableHere &&
+          !(
+            c.category === "pigtail" &&
+            s.terminationsHere.some((t) => t.kind === "splice")
+          )
+      );
+      return {
+        id: c.id,
+        name: c.name,
+        category: c.category as "fiber" | "pigtail",
+        remote: c.remoteSite?.name ?? "intra-site",
+        strands,
+      };
+    })
+    .filter((c) => c.strands.length > 0);
+
+  function openSpliceModal(box: { id: number; name: string }) {
+    setModalError(null);
+    const firstCable = spliceableCablesHere[0];
+    const secondCable = spliceableCablesHere[1] ?? spliceableCablesHere[0];
+    const nextCableAId = firstCable ? String(firstCable.id) : "";
+    const nextStrandAId =
+      firstCable &&
+      (firstCable.category === "pigtail" || firstCable.strands.length === 1)
+        ? String(firstCable.strands[0].id)
+        : "";
+    const nextCableBId = secondCable ? String(secondCable.id) : "";
+    const nextStrandBId =
+      secondCable &&
+      (secondCable.category === "pigtail" || secondCable.strands.length === 1) &&
+      String(secondCable.strands[0].id) !== nextStrandAId
+        ? String(secondCable.strands[0].id)
+        : "";
+    setCableAId(nextCableAId);
+    setStrandAId(nextStrandAId);
+    setCableBId(nextCableBId);
+    setStrandBId(nextStrandBId);
+    setSpliceModalBox({ id: box.id, name: box.name });
+  }
+
+  function handleSpliceCableChange(side: "A" | "B", nextCableId: string) {
+    const cable = spliceableCablesHere.find(
+      (c) => String(c.id) === nextCableId
+    );
+    const otherStrandId = side === "A" ? strandBId : strandAId;
+    let nextStrandId = "";
+    if (
+      cable &&
+      (cable.category === "pigtail" || cable.strands.length === 1) &&
+      cable.strands[0] &&
+      String(cable.strands[0].id) !== otherStrandId
+    ) {
+      nextStrandId = String(cable.strands[0].id);
+    }
+    if (side === "A") {
+      setCableAId(nextCableId);
+      setStrandAId(nextStrandId);
+    } else {
+      setCableBId(nextCableId);
+      setStrandBId(nextStrandId);
+    }
+  }
 
   // Non-fiber cables (e.g., ethernet) available for direct port connection
   const availableCablesHere = detail.cables
@@ -1585,16 +1656,7 @@ export function SiteDetailClient({
                           </button>
                           <button
                             type="button"
-                            onClick={() => {
-                              setModalError(null);
-                              setStrandAId(
-                                String(availableStrandsHere[0]?.id ?? "")
-                              );
-                              setStrandBId(
-                                String(availableStrandsHere[1]?.id ?? "")
-                              );
-                              setSpliceModalBox({ id: box.id, name: box.name });
-                            }}
+                            onClick={() => openSpliceModal(box)}
                             className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700"
                           >
                             <Plus className="h-3.5 w-3.5" /> Add Splice
@@ -2606,50 +2668,34 @@ export function SiteDetailClient({
               {modalError}
             </p>
           ) : null}
-          <div>
-            <label
-              htmlFor="splice-strand-a"
-              className="block text-xs font-medium text-slate-700 mb-1"
-            >
-              Fiber Strand A
-            </label>
-            <select
-              id="splice-strand-a"
-              required
-              value={strandAId}
-              onChange={(e) => setStrandAId(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-            >
-              <option value="">Select strand...</option>
-              {availableStrandsHere.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.label} ({s.remote})
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label
-              htmlFor="splice-strand-b"
-              className="block text-xs font-medium text-slate-700 mb-1"
-            >
-              Fiber Strand B
-            </label>
-            <select
-              id="splice-strand-b"
-              required
-              value={strandBId}
-              onChange={(e) => setStrandBId(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-            >
-              <option value="">Select strand...</option>
-              {availableStrandsHere.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.label} ({s.remote})
-                </option>
-              ))}
-            </select>
-          </div>
+          {spliceableCablesHere.length === 0 ? (
+            <p className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">
+              No unspliced fiber strands or pigtails are available at this site.
+            </p>
+          ) : (
+            <>
+              <SpliceFiberSelector
+                legend="Fiber A"
+                idPrefix="splice-a"
+                cables={spliceableCablesHere}
+                selectedCableId={cableAId}
+                selectedStrandId={strandAId}
+                otherStrandId={strandBId}
+                onCableChange={(id) => handleSpliceCableChange("A", id)}
+                onStrandChange={setStrandAId}
+              />
+              <SpliceFiberSelector
+                legend="Fiber B"
+                idPrefix="splice-b"
+                cables={spliceableCablesHere}
+                selectedCableId={cableBId}
+                selectedStrandId={strandBId}
+                otherStrandId={strandAId}
+                onCableChange={(id) => handleSpliceCableChange("B", id)}
+                onStrandChange={setStrandBId}
+              />
+            </>
+          )}
           <div>
             <label
               htmlFor="splice-tray"
@@ -2659,6 +2705,7 @@ export function SiteDetailClient({
             </label>
             <input
               id="splice-tray"
+              name="tray"
               value={spliceTray}
               onChange={(e) => setSpliceTray(e.target.value)}
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
@@ -2674,8 +2721,8 @@ export function SiteDetailClient({
             </button>
             <button
               type="submit"
-              disabled={saving}
-              className="rounded-lg bg-amber-600 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-700"
+              disabled={saving || spliceableCablesHere.length === 0}
+              className="rounded-lg bg-amber-600 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
             >
               Create Splice
             </button>
@@ -3249,5 +3296,156 @@ export function SiteDetailClient({
         </form>
       </ModalDialog>
     </div>
+  );
+}
+
+interface SpliceableCable {
+  id: number;
+  name: string;
+  category: "fiber" | "pigtail";
+  remote: string;
+  strands: SiteDetailData["cables"][number]["strands"];
+}
+
+/** Two-step cable + fiber color selector for the Add Splice modal. */
+function SpliceFiberSelector({
+  legend,
+  idPrefix,
+  cables,
+  selectedCableId,
+  selectedStrandId,
+  otherStrandId,
+  onCableChange,
+  onStrandChange,
+}: {
+  legend: string;
+  idPrefix: string;
+  cables: SpliceableCable[];
+  selectedCableId: string;
+  selectedStrandId: string;
+  otherStrandId: string;
+  onCableChange: (cableId: string) => void;
+  onStrandChange: (strandId: string) => void;
+}) {
+  const fiberCables = cables.filter((c) => c.category === "fiber");
+  const pigtails = cables.filter((c) => c.category === "pigtail");
+  const selectedCable =
+    cables.find((c) => String(c.id) === selectedCableId) ?? null;
+  const selectedStrand =
+    selectedCable?.strands.find((s) => String(s.id) === selectedStrandId) ??
+    null;
+  const isSinglePigtail =
+    selectedCable?.category === "pigtail" && selectedCable.strands.length === 1;
+
+  return (
+    <fieldset className="rounded-lg border border-slate-200 bg-slate-50/60 p-3">
+      <legend className="flex items-center gap-2 px-1 text-xs font-semibold text-slate-700">
+        <span>{legend}</span>
+        {selectedCable && selectedStrand ? (
+          <FiberBadge
+            cableName={selectedCable.name}
+            strandLabel={selectedStrand.label}
+            colorHex={selectedStrand.colorHex}
+            compact
+          />
+        ) : null}
+      </legend>
+      <div className="mt-1 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+        <div>
+          <label
+            htmlFor={`${idPrefix}-cable`}
+            className="mb-1 block text-xs font-medium text-slate-700"
+          >
+            Cable
+          </label>
+          <select
+            id={`${idPrefix}-cable`}
+            name={`${idPrefix}Cable`}
+            required
+            value={selectedCableId}
+            onChange={(e) => onCableChange(e.target.value)}
+            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm user-invalid:border-red-500"
+          >
+            <option value="" disabled>
+              Select cable...
+            </option>
+            {fiberCables.length > 0 ? (
+              <optgroup label="Fiber Cables">
+                {fiberCables.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name} ({c.remote}) · {c.strands.length} free
+                  </option>
+                ))}
+              </optgroup>
+            ) : null}
+            {pigtails.length > 0 ? (
+              <optgroup label="Pigtails">
+                {pigtails.map((c) => {
+                  const onlyStrandId =
+                    c.strands.length === 1 ? String(c.strands[0].id) : null;
+                  const isUsedByOther =
+                    onlyStrandId !== null && onlyStrandId === otherStrandId;
+                  return (
+                    <option
+                      key={c.id}
+                      value={c.id}
+                      disabled={isUsedByOther}
+                    >
+                      {c.name}
+                      {isUsedByOther ? " (selected on other side)" : ""}
+                    </option>
+                  );
+                })}
+              </optgroup>
+            ) : null}
+          </select>
+        </div>
+
+        <div>
+          <label
+            htmlFor={`${idPrefix}-strand`}
+            className="mb-1 block text-xs font-medium text-slate-700"
+          >
+            Fiber color
+          </label>
+          <select
+            id={`${idPrefix}-strand`}
+            name={`${idPrefix}Strand`}
+            required
+            disabled={!selectedCable}
+            value={selectedStrandId}
+            onChange={(e) => onStrandChange(e.target.value)}
+            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm user-invalid:border-red-500 disabled:bg-slate-100 disabled:text-slate-500"
+          >
+            {!selectedCable ? (
+              <option value="">Select cable first...</option>
+            ) : isSinglePigtail ? (
+              <option value={selectedCable.strands[0].id}>
+                None (pigtail)
+              </option>
+            ) : (
+              <>
+                <option value="" disabled>
+                  Select color...
+                </option>
+                {selectedCable.strands.map((s) => {
+                  const isUsedByOther = String(s.id) === otherStrandId;
+                  return (
+                    <option
+                      key={s.id}
+                      value={s.id}
+                      disabled={isUsedByOther}
+                    >
+                      {s.label}
+                      {isUsedByOther ? " (selected on other side)" : ""}
+                    </option>
+                  );
+                })}
+              </>
+            )}
+          </select>
+        </div>
+      </div>
+    </fieldset>
   );
 }
