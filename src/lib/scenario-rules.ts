@@ -734,7 +734,10 @@ export function buildValidationContextFromSnapshot(
   cablesById: Map<number, CableRef>;
   splices: ExistingSpliceRef[];
   connections: ExistingConnectionRef[];
-  portsById: Map<number, { id: number; siteId: number; label: string }>;
+  portsById: Map<
+    number,
+    { id: number; siteId: number; label: string; portType: string }
+  >;
 } {
   const cableMap = new Map(snapshot.cables.map((c) => [c.id, c]));
   const boxMap = new Map(snapshot.spliceBoxes.map((b) => [b.id, b]));
@@ -794,7 +797,7 @@ export function buildValidationContextFromSnapshot(
 
   const portsById = new Map<
     number,
-    { id: number; siteId: number; label: string }
+    { id: number; siteId: number; label: string; portType: string }
   >();
   for (const p of snapshot.ports) {
     const eqRow = eqMap.get(p.equipmentId);
@@ -803,6 +806,7 @@ export function buildValidationContextFromSnapshot(
       id: p.id,
       siteId: eqRow.siteId,
       label: `${eqRow.name} : ${p.name}`,
+      portType: p.portType,
     });
   }
 

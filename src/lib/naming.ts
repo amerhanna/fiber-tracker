@@ -41,6 +41,18 @@ export function suggestNextSiteName(existingSiteNames: string[]): string {
   return String(n);
 }
 
+/**
+ * Suggests the next unused splice box name at a site ("sb1", "sb2", ...).
+ */
+export function suggestNextSpliceBoxName(existingNames: string[]): string {
+  const used = new Set(existingNames.map((n) => n.trim().toLowerCase()));
+  let n = 1;
+  while (used.has(`sb${n}`)) {
+    n += 1;
+  }
+  return `sb${n}`;
+}
+
 const INTRA_PREFIX: Record<CableCategory, string> = {
   pigtail: "pg",
   fiber_patch: "fp",

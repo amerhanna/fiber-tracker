@@ -2,13 +2,14 @@ import { NextRequest, NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { connections } from "@/db/schema";
+import { cables, connections } from "@/db/schema";
 import { getActiveScenarioId } from "@/lib/active-scenario";
 import {
   handleRouteError,
   jsonError,
   requireCurrentUser,
 } from "@/lib/api-helpers";
+import { suggestCableName } from "@/lib/naming";
 import { insertScenarioChange } from "@/lib/scenario-db";
 import { loadValidationContext } from "@/lib/topology-db";
 import { validateConnectionPlacement } from "@/lib/topology-rules";
@@ -149,6 +150,131 @@ export async function POST(req: NextRequest) {
     });
     if (validationError) {
       return jsonError(validationError, 409);
+    }
+
+    // Connecting two Ethernet ports automatically creates an intra-site Ethernet cable (ep-N)
+    if (
+      body.kind === "port" &&
+      portA.portType === "ethernet" &&
+      portB?.portType === "ethernet"
+    ) {
+      const existingNamesAtSiteA = Array.from(ctx.cablesById.values())
+        .filter((c) => c.siteAId === body.siteId)
+        .map((c) => c.name);
+      const cableName = suggestCableName({
+        category: "ethernet",
+        siteAId: body.siteId,
+        siteAName: "",
+        siteBId: body.siteId,
+        siteBName: null,
+        existingNamesAtSiteA,
+        existingNamesInCluster: [],
+      });
+
+      if (scenarioId !== null) {
+        const result = await db.transaction(async (tx) => {
+          const { virtualId: cableId } = await insertScenarioChange(
+            {
+              scenarioId,
+              opType: "add_cable",
+              payload: {
+                name: cableName,
+                category: "ethernet",
+                siteAId: body.siteId,
+                siteBId: body.siteId,
+                notes: null,
+              },
+              userId: current.user.id,
+            },
+            tx
+          );
+          const connPayloadA = {
+            siteId: body.siteId,
+            portAId: body.portAId,
+            kind: "cable" as const,
+            strandId: null,
+            cableId,
+            portBId: null,
+            externalText: null,
+            label: body.label || null,
+          };
+          const connPayloadB = {
+            siteId: body.siteId,
+            portAId: portB.id,
+            kind: "cable" as const,
+            strandId: null,
+            cableId,
+            portBId: null,
+            externalText: null,
+            label: body.label || null,
+          };
+          const { virtualId: connAId } = await insertScenarioChange(
+            {
+              scenarioId,
+              opType: "add_connection",
+              payload: connPayloadA,
+              userId: current.user.id,
+            },
+            tx
+          );
+          await insertScenarioChange(
+            {
+              scenarioId,
+              opType: "add_connection",
+              payload: connPayloadB,
+              userId: current.user.id,
+            },
+            tx
+          );
+          return {
+            connection: { id: connAId, ...connPayloadA, changeStatus: "added" },
+            autoCreatedCable: {
+              id: cableId,
+              name: cableName,
+              category: "ethernet",
+              siteAId: body.siteId,
+              siteBId: body.siteId,
+              changeStatus: "added",
+            },
+          };
+        });
+        return NextResponse.json(result, { status: 201 });
+      }
+
+      const result = await db.transaction(async (tx) => {
+        const [cableRes] = await tx.insert(cables).values({
+          name: cableName,
+          category: "ethernet",
+          siteAId: body.siteId,
+          siteBId: body.siteId,
+          notes: null,
+        });
+        const cableId = cableRes.insertId;
+        const [connARes] = await tx.insert(connections).values({
+          siteId: body.siteId,
+          portAId: body.portAId,
+          kind: "cable",
+          cableId,
+          label: body.label || null,
+        });
+        await tx.insert(connections).values({
+          siteId: body.siteId,
+          portAId: portB.id,
+          kind: "cable",
+          cableId,
+          label: body.label || null,
+        });
+        const [createdCable] = await tx
+          .select()
+          .from(cables)
+          .where(eq(cables.id, cableId));
+        const [createdConn] = await tx
+          .select()
+          .from(connections)
+          .where(eq(connections.id, connARes.insertId));
+        return { connection: createdConn, autoCreatedCable: createdCable };
+      });
+      return NextResponse.json(result, { status: 201 });
     }
 
     if (scenarioId !== null) {

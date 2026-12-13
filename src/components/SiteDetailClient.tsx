@@ -21,7 +21,7 @@ import {
 } from "lucide-react";
 import { cableCategories, equipmentTypes, portTypes } from "@/db/schema";
 import { formatCableCategory, formatEquipmentType, formatPortType, isLightHex } from "@/lib/colors";
-import { suggestCableName } from "@/lib/naming";
+import { suggestCableName, suggestNextSpliceBoxName } from "@/lib/naming";
 import { FiberBadge } from "./FiberBadge";
 import { ModalDialog } from "./ModalDialog";
 import {
@@ -59,6 +59,10 @@ export function SiteDetailClient({
   const [hoveredStrandIds, setHoveredStrandIds] = useState<Set<number>>(
     () => new Set()
   );
+  const [hoveredCableId, setHoveredCableId] = useState<number | null>(null);
+  const [hoveredPortIds, setHoveredPortIds] = useState<Set<number>>(
+    () => new Set()
+  );
 
   // Build map from each strandId -> set of strandId + all spliced peer strandIds at this site
   const splicePeersByStrand = new Map<number, Set<number>>();
@@ -74,13 +78,57 @@ export function SiteDetailClient({
     }
   }
 
+  // Build map from each cableId -> set of connected portIds at this site
+  const portsByCableId = new Map<number, Set<number>>();
+  for (const eq of detail.equipment) {
+    for (const p of eq.ports) {
+      const cId = p.connection?.cable?.id;
+      if (cId !== undefined) {
+        if (!portsByCableId.has(cId)) portsByCableId.set(cId, new Set());
+        portsByCableId.get(cId)!.add(p.id);
+      }
+    }
+  }
+
   function hoverStrand(strandId: number) {
     const group = splicePeersByStrand.get(strandId);
     setHoveredStrandIds(group ? new Set(group) : new Set([strandId]));
+    setHoveredCableId(null);
+    setHoveredPortIds(new Set());
+  }
+
+  function hoverCable(cableId: number) {
+    setHoveredStrandIds(new Set());
+    setHoveredCableId(cableId);
+    const ports = portsByCableId.get(cableId);
+    setHoveredPortIds(ports ? new Set(ports) : new Set());
+  }
+
+  function hoverPortConnection(port: SiteDetailData["equipment"][number]["ports"][number]) {
+    const conn = port.connection;
+    if (conn?.kind === "strand" && conn.strand) {
+      hoverStrand(conn.strand.id);
+      return;
+    }
+    if (conn?.kind === "cable" && conn.cable) {
+      hoverCable(conn.cable.id);
+      return;
+    }
+    if (conn?.kind === "port" && conn.peerPort) {
+      setHoveredStrandIds(new Set());
+      setHoveredCableId(null);
+      setHoveredPortIds(new Set([port.id, conn.peerPort.id]));
+      return;
+    }
+    setHoveredStrandIds(new Set());
+    setHoveredCableId(null);
+    setHoveredPortIds(new Set([port.id]));
   }
 
   function clearHover() {
     setHoveredStrandIds(new Set());
+    setHoveredCableId(null);
+    setHoveredPortIds(new Set());
   }
 
   // Selected ports per equipment for bulk external labeling
@@ -106,6 +154,10 @@ export function SiteDetailClient({
 
   // Bulk pigtail creation modal state
   const [bulkPigtailOpen, setBulkPigtailOpen] = useState(false);
+  const [returnSpliceBox, setReturnSpliceBox] = useState<{
+    id: number;
+    name: string;
+  } | null>(null);
   const [pigPrefix, setPigPrefix] = useState("pigtail-");
   const [pigStart, setPigStart] = useState("1");
   const [pigCount, setPigCount] = useState("4");
@@ -242,12 +294,15 @@ export function SiteDetailClient({
     setEqPortGroups(portDefsToGroups(tpl.defaultPorts));
   }
 
-  async function refresh() {
+  async function refresh(): Promise<SiteDetailData | null> {
     const res = await fetch(`/api/sites/${detail.site.id}${scenarioQuery}`);
     if (res.ok) {
-      setDetail(await res.json());
+      const nextDetail = (await res.json()) as SiteDetailData;
+      setDetail(nextDetail);
       router.refresh();
+      return nextDetail;
     }
+    return null;
   }
 
   async function handleUndoRemoval(changeId: number) {
@@ -470,7 +525,7 @@ export function SiteDetailClient({
     }));
   }
 
-  function openBulkPigtailsModal() {
+  function openBulkPigtailsModal(defaultCount = 4, fromSplice = false) {
     setModalError(null);
     let maxIdx = 0;
     for (const c of detail.cables) {
@@ -481,10 +536,24 @@ export function SiteDetailClient({
     const nextStart = maxIdx > 0 ? maxIdx + 1 : 1;
     setPigPrefix("pg-");
     setPigStart(String(nextStart));
-    setPigCount("4");
+    setPigCount(String(defaultCount));
     setPigDefaultNotes("");
-    setPigRows(buildGeneratedPigtailRows("pg-", nextStart, 4, ""));
+    setPigRows(buildGeneratedPigtailRows("pg-", nextStart, defaultCount, ""));
+    if (fromSplice && spliceModalBox) {
+      setReturnSpliceBox(spliceModalBox);
+      setSpliceModalBox(null);
+    } else {
+      setReturnSpliceBox(null);
+    }
     setBulkPigtailOpen(true);
+  }
+
+  function closeBulkPigtailsModal() {
+    setBulkPigtailOpen(false);
+    if (returnSpliceBox) {
+      setSpliceModalBox(returnSpliceBox);
+      setReturnSpliceBox(null);
+    }
   }
 
   async function handleBulkCreatePigtails(e: React.FormEvent) {
@@ -509,7 +578,25 @@ export function SiteDetailClient({
         return;
       }
       setBulkPigtailOpen(false);
-      await refresh();
+      const nextDetail = await refresh();
+      if (returnSpliceBox) {
+        const createdPigtailId = data.pigtails?.[0]?.id as number | undefined;
+        const createdCable = createdPigtailId
+          ? nextDetail?.cables.find((c) => c.id === createdPigtailId)
+          : undefined;
+        const createdStrandId = createdCable?.strands[0]?.id;
+        if (createdCable && createdStrandId) {
+          if (!strandAId) {
+            setCableAId(String(createdCable.id));
+            setStrandAId(String(createdStrandId));
+          } else {
+            setCableBId(String(createdCable.id));
+            setStrandBId(String(createdStrandId));
+          }
+        }
+        setSpliceModalBox(returnSpliceBox);
+        setReturnSpliceBox(null);
+      }
     } finally {
       setSaving(false);
     }
@@ -892,7 +979,7 @@ export function SiteDetailClient({
           </button>
           <button
             type="button"
-            onClick={openBulkPigtailsModal}
+            onClick={() => openBulkPigtailsModal(4)}
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
           >
             <Plus className="h-3.5 w-3.5" /> Pigtails
@@ -902,7 +989,9 @@ export function SiteDetailClient({
             onClick={() => {
               setModalError(null);
               setEditingBoxId(null);
-              setBoxName("");
+              setBoxName(
+                suggestNextSpliceBoxName(detail.spliceBoxes.map((b) => b.name))
+              );
               setBoxNotes("");
               setBoxModalOpen(true);
             }}
@@ -999,7 +1088,11 @@ export function SiteDetailClient({
           <SiteDiagram
             detail={detail}
             hoveredStrandIds={hoveredStrandIds}
+            hoveredCableId={hoveredCableId}
+            hoveredPortIds={hoveredPortIds}
             onHoverStrand={hoverStrand}
+            onHoverCable={hoverCable}
+            onHoverPort={hoverPortConnection}
             onClearHover={clearHover}
             onTracePort={(id, label) =>
               setTraceTarget({ type: "port", id, label })
@@ -1450,7 +1543,7 @@ export function SiteDetailClient({
                             </span>
                             <button
                               type="button"
-                              onClick={openBulkPigtailsModal}
+                              onClick={() => openBulkPigtailsModal(4)}
                               className="rounded border border-slate-200 px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-50"
                             >
                               + Pigtails
@@ -1947,19 +2040,20 @@ export function SiteDetailClient({
                     <div className="mt-3 flex flex-wrap gap-3">
                       {eq.ports.map((port) => {
                         const connStrandId = port.connection?.strand?.id;
+                        const connCableId = port.connection?.cable?.id;
                         const portHighlighted =
-                          connStrandId !== undefined &&
-                          hoveredStrandIds.has(connStrandId);
+                          (connStrandId !== undefined &&
+                            hoveredStrandIds.has(connStrandId)) ||
+                          (connCableId !== undefined &&
+                            hoveredCableId === connCableId) ||
+                          hoveredPortIds.has(port.id);
                         const dotColor =
                           port.connection?.strand?.splicedToColorHex ??
                           port.connection?.strand?.colorHex;
                         return (
                           <div
                             key={port.id}
-                            onMouseEnter={() => {
-                              if (connStrandId !== undefined)
-                                hoverStrand(connStrandId);
-                            }}
+                            onMouseEnter={() => hoverPortConnection(port)}
                             onMouseLeave={clearHover}
                             className={`flex min-w-[132px] flex-col justify-between rounded-lg border px-2.5 py-2 transition ${
                               portHighlighted
@@ -2374,7 +2468,7 @@ export function SiteDetailClient({
       {/* Bulk Add Pigtails Modal */}
       <ModalDialog
         open={bulkPigtailOpen}
-        onClose={() => setBulkPigtailOpen(false)}
+        onClose={closeBulkPigtailsModal}
         title={`Add Pigtails to ${detail.site.name}`}
         subtitle="Pigtail names only need to be unique within this site. Comments appear under each pigtail name."
       >
@@ -2579,7 +2673,7 @@ export function SiteDetailClient({
           <div className="flex justify-end gap-2 pt-2">
             <button
               type="button"
-              onClick={() => setBulkPigtailOpen(false)}
+              onClick={closeBulkPigtailsModal}
               className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700"
             >
               Cancel
@@ -2736,6 +2830,18 @@ export function SiteDetailClient({
               {modalError}
             </p>
           ) : null}
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs text-slate-500">
+              Need a pigtail to splice onto?
+            </span>
+            <button
+              type="button"
+              onClick={() => openBulkPigtailsModal(1, true)}
+              className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              <Plus className="h-3 w-3" /> Add Pigtail
+            </button>
+          </div>
           {spliceableCablesHere.length === 0 ? (
             <p className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">
               No unspliced fiber strands or pigtails are available at this site.
@@ -3262,6 +3368,23 @@ export function SiteDetailClient({
                     </option>
                   ))}
               </select>
+              {connectPort &&
+              connPortBId &&
+              detail.equipment.some((eq) =>
+                eq.ports.some(
+                  (p) => p.id === connectPort.id && p.portType === "ethernet"
+                )
+              ) &&
+              detail.equipment.some((eq) =>
+                eq.ports.some(
+                  (p) =>
+                    String(p.id) === connPortBId && p.portType === "ethernet"
+                )
+              ) ? (
+                <p className="mt-1.5 text-[11px] text-blue-700">
+                  An intra-site Ethernet cable (e.g. ep-1) will be created automatically between these two ports.
+                </p>
+              ) : null}
             </div>
           ) : (
             <div>

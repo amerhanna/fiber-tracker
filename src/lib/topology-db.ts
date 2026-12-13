@@ -32,7 +32,10 @@ export async function loadValidationContext(
   cablesById: Map<number, CableRef>;
   splices: ExistingSpliceRef[];
   connections: ExistingConnectionRef[];
-  portsById: Map<number, { id: number; siteId: number; label: string }>;
+  portsById: Map<
+    number,
+    { id: number; siteId: number; label: string; portType: string }
+  >;
 }> {
   const { projected } = await loadProjectedContext(scenarioId);
   return buildValidationContextFromSnapshot(projected);

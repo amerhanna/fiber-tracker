@@ -3,6 +3,7 @@ import {
   compareSiteNames,
   suggestCableName,
   suggestNextSiteName,
+  suggestNextSpliceBoxName,
 } from "../naming";
 
 describe("compareSiteNames", () => {
@@ -31,6 +32,14 @@ describe("suggestNextSiteName", () => {
     expect(suggestNextSiteName([])).toBe("1");
     expect(suggestNextSiteName(["1", "2", "1o"])).toBe("3");
     expect(suggestNextSiteName(["1", "3"])).toBe("2");
+  });
+});
+
+describe("suggestNextSpliceBoxName", () => {
+  it("returns sb1 for an empty site and fills gaps", () => {
+    expect(suggestNextSpliceBoxName([])).toBe("sb1");
+    expect(suggestNextSpliceBoxName(["sb1", "SB2"])).toBe("sb3");
+    expect(suggestNextSpliceBoxName(["sb1", "sb3"])).toBe("sb2");
   });
 });
 

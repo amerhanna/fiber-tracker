@@ -1,8 +1,8 @@
 "use client";
 
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
-import { AlertTriangle, ArrowRight, Cable, Cpu, GitFork, Plug } from "lucide-react";
+import { AlertTriangle, ArrowRight, Cable, Cpu, GitFork, GripVertical, Plug, RotateCcw } from "lucide-react";
 import { formatCableCategory, formatEquipmentType, isLightHex } from "@/lib/colors";
 import type { EquipmentTemplateRow } from "./DeviceTypesClient";
 import { FiberBadge } from "./FiberBadge";
@@ -150,10 +150,15 @@ export interface SiteDetailData {
 interface DiagramEdge {
   key: string;
   d: string;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
   stroke: string;
   dashed?: boolean;
   strandIds: number[];
   portIds: number[];
+  cableId?: number;
   label?: { x: number; y: number; text: string };
 }
 
@@ -202,7 +207,11 @@ function verticalCurve(x1: number, y1: number, x2: number, y2: number): string {
 export function SiteDiagram({
   detail,
   hoveredStrandIds,
+  hoveredCableId = null,
+  hoveredPortIds,
   onHoverStrand,
+  onHoverCable,
+  onHoverPort,
   onClearHover,
   onTracePort,
   onTraceStrand,
@@ -210,7 +219,11 @@ export function SiteDiagram({
 }: {
   detail: SiteDetailData;
   hoveredStrandIds: Set<number>;
+  hoveredCableId?: number | null;
+  hoveredPortIds?: Set<number>;
   onHoverStrand: (strandId: number) => void;
+  onHoverCable?: (cableId: number) => void;
+  onHoverPort?: (port: SiteDetailData["equipment"][number]["ports"][number]) => void;
   onClearHover: () => void;
   onTracePort: (id: number, label: string) => void;
   onTraceStrand: (id: number, label: string) => void;
@@ -225,6 +238,86 @@ export function SiteDiagram({
   });
   const [hoveredPortId, setHoveredPortId] = useState<number | null>(null);
   const [showAllLines, setShowAllLines] = useState(true);
+  const [draggedEqId, setDraggedEqId] = useState<number | null>(null);
+  const [dragOverEqId, setDragOverEqId] = useState<number | null>(null);
+  const storageKey = `ft_site_diagram_eq_order_${detail.site.id}`;
+  const rawEquipmentOrder = useSyncExternalStore(
+    useCallback(
+      (onStoreChange) => {
+        const handler = () => onStoreChange();
+        window.addEventListener("storage", handler);
+        window.addEventListener("ft-eq-order", handler);
+        return () => {
+          window.removeEventListener("storage", handler);
+          window.removeEventListener("ft-eq-order", handler);
+        };
+      },
+      []
+    ),
+    () => {
+      try {
+        return window.localStorage.getItem(storageKey);
+      } catch {
+        return null;
+      }
+    },
+    () => null
+  );
+
+  const equipmentOrder = useMemo<number[] | null>(() => {
+    if (!rawEquipmentOrder) return null;
+    try {
+      const parsed = JSON.parse(rawEquipmentOrder);
+      if (Array.isArray(parsed) && parsed.every((x) => typeof x === "number")) {
+        return parsed;
+      }
+    } catch {
+      // ignore parse errors
+    }
+    return null;
+  }, [rawEquipmentOrder]);
+
+  const orderedEquipment = useMemo(() => {
+    if (!equipmentOrder || equipmentOrder.length === 0) return detail.equipment;
+    const rank = new Map(equipmentOrder.map((id, idx) => [id, idx]));
+    return [...detail.equipment].sort((a, b) => {
+      const ra = rank.get(a.id) ?? Number.MAX_SAFE_INTEGER;
+      const rb = rank.get(b.id) ?? Number.MAX_SAFE_INTEGER;
+      return ra - rb;
+    });
+  }, [detail.equipment, equipmentOrder]);
+
+  function handleDropEquipment(targetEqId: number) {
+    if (draggedEqId === null || draggedEqId === targetEqId) {
+      setDraggedEqId(null);
+      setDragOverEqId(null);
+      return;
+    }
+    const currentIds = orderedEquipment.map((e) => e.id);
+    const fromIdx = currentIds.indexOf(draggedEqId);
+    const toIdx = currentIds.indexOf(targetEqId);
+    if (fromIdx === -1 || toIdx === -1) return;
+    const next = [...currentIds];
+    const [moved] = next.splice(fromIdx, 1);
+    next.splice(toIdx, 0, moved);
+    try {
+      window.localStorage.setItem(storageKey, JSON.stringify(next));
+      window.dispatchEvent(new Event("ft-eq-order"));
+    } catch {
+      // ignore storage errors
+    }
+    setDraggedEqId(null);
+    setDragOverEqId(null);
+  }
+
+  function resetEquipmentOrder() {
+    try {
+      window.localStorage.removeItem(storageKey);
+      window.dispatchEvent(new Event("ft-eq-order"));
+    } catch {
+      // ignore storage errors
+    }
+  }
 
   const registerAnchor = useCallback(
     (key: string) => (el: HTMLElement | null) => {
@@ -321,6 +414,10 @@ export function SiteDiagram({
           nextEdges.push({
             key: `sp-${sp.id}-${side}-${strand.id}`,
             d: verticalCurve(x1, y1, x2, y2),
+            x1,
+            y1,
+            x2,
+            y2,
             stroke: readableLineColor(strand.colorHex),
             strandIds: [strand.id],
             portIds: [],
@@ -339,6 +436,7 @@ export function SiteDiagram({
       key: string;
       portAId: number;
       portBId: number;
+      cableId?: number;
       label: string;
       stroke: string;
       dashed?: boolean;
@@ -358,6 +456,10 @@ export function SiteDiagram({
             nextEdges.push({
               key: `port-strand-${port.id}-${conn.strand.id}`,
               d: verticalCurve(strandBox.cx, strandBox.bottom, portBox.cx, portBox.top),
+              x1: strandBox.cx,
+              y1: strandBox.bottom,
+              x2: portBox.cx,
+              y2: portBox.top,
               stroke: readableLineColor(
                 conn.strand.splicedToColorHex ?? conn.strand.colorHex
               ),
@@ -371,9 +473,14 @@ export function SiteDiagram({
             nextEdges.push({
               key: `port-cable-${port.id}-${conn.cable.id}`,
               d: verticalCurve(cableBox.cx, cableBox.bottom, portBox.cx, portBox.top),
+              x1: cableBox.cx,
+              y1: cableBox.bottom,
+              x2: portBox.cx,
+              y2: portBox.top,
               stroke: conn.cable.category === "ethernet" ? "#2563eb" : "#64748b",
               strandIds: [],
               portIds: [port.id],
+              cableId: conn.cable.id,
             });
           } else {
             const list = cablePortsMap.get(conn.cable.id) ?? [];
@@ -410,6 +517,7 @@ export function SiteDiagram({
         key: `cable-arc-${cableId}`,
         portAId: first.portId,
         portBId: second.portId,
+        cableId,
         label: first.name,
         stroke:
           first.category === "ethernet"
@@ -440,10 +548,15 @@ export function SiteDiagram({
       nextEdges.push({
         key: arc.key,
         d,
+        x1,
+        y1,
+        x2,
+        y2,
         stroke: arc.stroke,
         dashed: arc.dashed,
         strandIds: [],
         portIds: [arc.portAId, arc.portBId],
+        cableId: arc.cableId,
         label: { x: labelX, y: labelY, text: arc.label },
       });
     });
@@ -465,9 +578,13 @@ export function SiteDiagram({
       observer.disconnect();
       window.removeEventListener("resize", recomputeEdges);
     };
-  }, [recomputeEdges]);
+  }, [recomputeEdges, orderedEquipment]);
 
-  const anyHovered = hoveredStrandIds.size > 0 || hoveredPortId !== null;
+  const anyHovered =
+    hoveredStrandIds.size > 0 ||
+    hoveredCableId !== null ||
+    (hoveredPortIds?.size ?? 0) > 0 ||
+    hoveredPortId !== null;
   const bottomPad = Math.max(20, portArcCount * 26 + 24);
 
   return (
@@ -478,16 +595,27 @@ export function SiteDiagram({
             Site Wiring Diagram — {detail.site.name}
           </h2>
           <p className="text-xs text-slate-500">
-            Cables &rarr; Splice Boxes &rarr; Pigtails &rarr; Equipment. Hover any node to highlight its path; click to trace end-to-end.
+            Cables &rarr; Splice Boxes &rarr; Pigtails &rarr; Equipment. Drag equipment cards to reorder; hover any node to highlight its path.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setShowAllLines((v) => !v)}
-          className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
-        >
-          {showAllLines ? "Lines: All" : "Lines: Hover Only"}
-        </button>
+        <div className="flex items-center gap-2">
+          {equipmentOrder ? (
+            <button
+              type="button"
+              onClick={resetEquipmentOrder}
+              className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
+            >
+              <RotateCcw className="h-3 w-3" /> Reset Order
+            </button>
+          ) : null}
+          <button
+            type="button"
+            onClick={() => setShowAllLines((v) => !v)}
+            className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
+          >
+            {showAllLines ? "Lines: All" : "Lines: Hover Only"}
+          </button>
+        </div>
       </div>
 
       <div
@@ -495,7 +623,7 @@ export function SiteDiagram({
         className="relative overflow-x-auto rounded-lg border border-slate-100 bg-slate-50/40 p-4"
         style={{ paddingBottom: `${bottomPad}px` }}
       >
-        {/* SVG Connection Layer */}
+        {/* Background SVG Connection Layer (unhighlighted lines behind boxes) */}
         <svg
           aria-hidden="true"
           width={svgSize.width}
@@ -505,12 +633,14 @@ export function SiteDiagram({
           {edges.map((edge) => {
             const isHighlighted =
               edge.strandIds.some((id) => hoveredStrandIds.has(id)) ||
+              (hoveredCableId !== null && edge.cableId === hoveredCableId) ||
+              (hoveredPortIds !== undefined &&
+                edge.portIds.some((id) => hoveredPortIds.has(id))) ||
               (hoveredPortId !== null && edge.portIds.includes(hoveredPortId));
 
-            if (!showAllLines && !isHighlighted) return null;
+            if (isHighlighted || !showAllLines) return null;
 
-            const opacity = anyHovered ? (isHighlighted ? 0.95 : 0.14) : 0.58;
-            const strokeWidth = isHighlighted ? 2.6 : 1.75;
+            const opacity = anyHovered ? 0.14 : 0.58;
 
             return (
               <g key={edge.key}>
@@ -518,7 +648,7 @@ export function SiteDiagram({
                   d={edge.d}
                   fill="none"
                   stroke={edge.stroke}
-                  strokeWidth={strokeWidth}
+                  strokeWidth={1.75}
                   strokeOpacity={opacity}
                   strokeDasharray={edge.dashed ? "5 4" : undefined}
                   strokeLinecap="round"
@@ -526,7 +656,7 @@ export function SiteDiagram({
                 {edge.label ? (
                   <g
                     transform={`translate(${edge.label.x}, ${edge.label.y})`}
-                    opacity={anyHovered ? (isHighlighted ? 1 : 0.25) : 0.95}
+                    opacity={anyHovered ? 0.25 : 0.95}
                   >
                     <rect
                       x={-(edge.label.text.length * 3.8 + 10)}
@@ -536,7 +666,7 @@ export function SiteDiagram({
                       rx={9}
                       fill="#ffffff"
                       stroke={edge.stroke}
-                      strokeWidth={isHighlighted ? 1.5 : 1}
+                      strokeWidth={1}
                     />
                     <text
                       textAnchor="middle"
@@ -544,6 +674,88 @@ export function SiteDiagram({
                       y={-1}
                       fontSize={10}
                       fontWeight={600}
+                      fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                      fill="#0f172a"
+                    >
+                      {edge.label.text}
+                    </text>
+                  </g>
+                ) : null}
+              </g>
+            );
+          })}
+        </svg>
+
+        {/* Foreground SVG Connection Layer (highlighted lines above boxes) */}
+        <svg
+          aria-hidden="true"
+          width={svgSize.width}
+          height={svgSize.height}
+          className="pointer-events-none absolute left-0 top-0 z-20"
+        >
+          {edges.map((edge) => {
+            const isHighlighted =
+              edge.strandIds.some((id) => hoveredStrandIds.has(id)) ||
+              (hoveredCableId !== null && edge.cableId === hoveredCableId) ||
+              (hoveredPortIds !== undefined &&
+                edge.portIds.some((id) => hoveredPortIds.has(id))) ||
+              (hoveredPortId !== null && edge.portIds.includes(hoveredPortId));
+
+            if (!isHighlighted) return null;
+
+            return (
+              <g key={`fg-${edge.key}`}>
+                <path
+                  d={edge.d}
+                  fill="none"
+                  stroke="#ffffff"
+                  strokeWidth={5}
+                  strokeOpacity={0.85}
+                  strokeLinecap="round"
+                />
+                <path
+                  d={edge.d}
+                  fill="none"
+                  stroke={edge.stroke}
+                  strokeWidth={2.75}
+                  strokeOpacity={0.98}
+                  strokeDasharray={edge.dashed ? "5 4" : undefined}
+                  strokeLinecap="round"
+                />
+                <circle
+                  cx={edge.x1}
+                  cy={edge.y1}
+                  r={3.5}
+                  fill={edge.stroke}
+                  stroke="#ffffff"
+                  strokeWidth={1.25}
+                />
+                <circle
+                  cx={edge.x2}
+                  cy={edge.y2}
+                  r={3.5}
+                  fill={edge.stroke}
+                  stroke="#ffffff"
+                  strokeWidth={1.25}
+                />
+                {edge.label ? (
+                  <g transform={`translate(${edge.label.x}, ${edge.label.y})`}>
+                    <rect
+                      x={-(edge.label.text.length * 3.8 + 10)}
+                      y={-10}
+                      width={edge.label.text.length * 7.6 + 20}
+                      height={18}
+                      rx={9}
+                      fill="#ffffff"
+                      stroke={edge.stroke}
+                      strokeWidth={1.6}
+                    />
+                    <text
+                      textAnchor="middle"
+                      dominantBaseline="central"
+                      y={-1}
+                      fontSize={10}
+                      fontWeight={700}
                       fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
                       fill="#0f172a"
                     >
@@ -617,19 +829,25 @@ export function SiteDiagram({
                                     : `${cable.name}-${st.label}`
                                 )
                               }
-                              className={`rounded transition ${
+                              className={`rounded-full p-0.5 transition ${
                                 highlighted
                                   ? "ring-2 ring-blue-500 shadow-xs"
                                   : "hover:ring-2 hover:ring-blue-400"
                               }`}
+                              title={
+                                st.splicedToLabel
+                                  ? `${cable.name} - ${st.label} (spliced: ${st.splicedToLabel})`
+                                  : `${cable.name} - ${st.label}`
+                              }
+                              aria-label={`${cable.name} - ${st.label}`}
                             >
-                              <FiberBadge
-                                cableName={cable.name}
-                                strandLabel={st.label}
-                                colorHex={st.colorHex}
-                                splicedToLabel={st.splicedToLabel}
-                                splicedToColorHex={st.splicedToColorHex}
-                                compact
+                              <span
+                                className={`block h-4 w-4 rounded-full ${
+                                  isLightHex(st.colorHex)
+                                    ? "border border-slate-400"
+                                    : "border border-black/20"
+                                }`}
+                                style={{ backgroundColor: st.colorHex }}
                               />
                             </button>
                           );
@@ -639,10 +857,18 @@ export function SiteDiagram({
                       <button
                         ref={registerAnchor(`cable-${cable.id}`)}
                         type="button"
+                        onMouseEnter={() => onHoverCable?.(cable.id)}
+                        onMouseLeave={onClearHover}
+                        onFocus={() => onHoverCable?.(cable.id)}
+                        onBlur={onClearHover}
                         onClick={() =>
                           onTraceCable(cable.id, `Cable ${cable.name}`)
                         }
-                        className="inline-flex items-center gap-1.5 rounded border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 hover:border-blue-400"
+                        className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-1 text-xs font-medium text-slate-700 transition ${
+                          hoveredCableId === cable.id
+                            ? "border-blue-500 bg-blue-50 ring-2 ring-blue-400"
+                            : "border-slate-200 bg-slate-50 hover:border-blue-400"
+                        }`}
                       >
                         <Cable className="h-3.5 w-3.5 text-blue-600" />
                         <span>{formatCableCategory(cable.category)}</span>
@@ -713,6 +939,7 @@ export function SiteDiagram({
                                         <button
                                           ref={registerAnchor(`splice-${sp.id}-a`)}
                                           type="button"
+                                          title={`${sp.strandA.cableName} - ${sp.strandA.label}`}
                                           onFocus={() => onHoverStrand(sp.strandA!.id)}
                                           onBlur={onClearHover}
                                           onClick={() =>
@@ -721,15 +948,18 @@ export function SiteDiagram({
                                               `${sp.strandA!.cableName}-${sp.strandA!.label}`
                                             )
                                           }
+                                          className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[11px] font-medium text-slate-800"
                                         >
-                                          <FiberBadge
-                                            cableName={sp.strandA.cableName}
-                                            strandLabel={sp.strandA.label}
-                                            colorHex={sp.strandA.colorHex}
-                                            splicedToLabel={sp.strandA.splicedToLabel}
-                                            splicedToColorHex={sp.strandA.splicedToColorHex}
-                                            compact
+                                          <span
+                                            aria-hidden="true"
+                                            className={`h-2.5 w-2.5 shrink-0 rounded-full ${
+                                              isLightHex(sp.strandA.colorHex)
+                                                ? "border border-slate-400"
+                                                : "border border-black/15"
+                                            }`}
+                                            style={{ backgroundColor: sp.strandA.colorHex }}
                                           />
+                                          <span>{sp.strandA.cableName}</span>
                                         </button>
                                       ) : null}
                                       <span className="px-0.5 text-slate-400">
@@ -746,6 +976,7 @@ export function SiteDiagram({
                                         <button
                                           ref={registerAnchor(`splice-${sp.id}-b`)}
                                           type="button"
+                                          title={`${sp.strandB.cableName} - ${sp.strandB.label}`}
                                           onFocus={() => onHoverStrand(sp.strandB!.id)}
                                           onBlur={onClearHover}
                                           onClick={() =>
@@ -754,15 +985,18 @@ export function SiteDiagram({
                                               `${sp.strandB!.cableName}-${sp.strandB!.label}`
                                             )
                                           }
+                                          className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[11px] font-medium text-slate-800"
                                         >
-                                          <FiberBadge
-                                            cableName={sp.strandB.cableName}
-                                            strandLabel={sp.strandB.label}
-                                            colorHex={sp.strandB.colorHex}
-                                            splicedToLabel={sp.strandB.splicedToLabel}
-                                            splicedToColorHex={sp.strandB.splicedToColorHex}
-                                            compact
+                                          <span
+                                            aria-hidden="true"
+                                            className={`h-2.5 w-2.5 shrink-0 rounded-full ${
+                                              isLightHex(sp.strandB.colorHex)
+                                                ? "border border-slate-400"
+                                                : "border border-black/15"
+                                            }`}
+                                            style={{ backgroundColor: sp.strandB.colorHex }}
                                           />
+                                          <span>{sp.strandB.cableName}</span>
                                         </button>
                                       ) : null}
                                     </div>
@@ -851,17 +1085,40 @@ export function SiteDiagram({
               </p>
             ) : (
               <div className="flex flex-wrap items-start gap-4">
-                {detail.equipment.map((eq) => (
+                {orderedEquipment.map((eq) => (
                   <div
                     key={eq.id}
-                    className={`rounded-lg border p-3 shadow-2xs ${
-                      eq.changeStatus === "added"
+                    draggable
+                    onDragStart={(e) => {
+                      setDraggedEqId(eq.id);
+                      e.dataTransfer.effectAllowed = "move";
+                    }}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      if (dragOverEqId !== eq.id) setDragOverEqId(eq.id);
+                    }}
+                    onDragLeave={() => {
+                      if (dragOverEqId === eq.id) setDragOverEqId(null);
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      handleDropEquipment(eq.id);
+                    }}
+                    onDragEnd={() => {
+                      setDraggedEqId(null);
+                      setDragOverEqId(null);
+                    }}
+                    className={`rounded-lg border p-3 shadow-2xs transition ${
+                      dragOverEqId === eq.id && draggedEqId !== eq.id
+                        ? "border-blue-500 ring-2 ring-blue-300"
+                        : eq.changeStatus === "added"
                         ? "border-emerald-300 bg-emerald-50/90"
                         : "border-slate-200 bg-white/95"
-                    }`}
+                    } ${draggedEqId === eq.id ? "opacity-60" : ""}`}
                   >
-                    <div className="mb-2.5 flex items-center justify-between gap-2">
+                    <div className="mb-2.5 flex items-center justify-between gap-2 cursor-grab active:cursor-grabbing">
                       <div className="flex items-center gap-1.5">
+                        <GripVertical className="h-3.5 w-3.5 text-slate-400" />
                         <Cpu className="h-4 w-4 text-blue-600" />
                         <span className="font-mono text-xs font-bold text-slate-900">
                           {eq.name}
@@ -874,8 +1131,11 @@ export function SiteDiagram({
                     <div className="flex flex-wrap gap-2">
                       {eq.ports.map((port) => {
                         const strandId = port.connection?.strand?.id;
+                        const cableId = port.connection?.cable?.id;
                         const portHighlighted =
                           (strandId !== undefined && hoveredStrandIds.has(strandId)) ||
+                          (cableId !== undefined && hoveredCableId === cableId) ||
+                          Boolean(hoveredPortIds?.has(port.id)) ||
                           hoveredPortId === port.id;
                         const dotColor =
                           port.connection?.strand?.splicedToColorHex ??
@@ -887,7 +1147,10 @@ export function SiteDiagram({
                             type="button"
                             onMouseEnter={() => {
                               setHoveredPortId(port.id);
-                              if (strandId !== undefined) onHoverStrand(strandId);
+                              onHoverPort?.(port);
+                              if (!onHoverPort && strandId !== undefined) {
+                                onHoverStrand(strandId);
+                              }
                             }}
                             onMouseLeave={() => {
                               setHoveredPortId(null);
@@ -895,7 +1158,10 @@ export function SiteDiagram({
                             }}
                             onFocus={() => {
                               setHoveredPortId(port.id);
-                              if (strandId !== undefined) onHoverStrand(strandId);
+                              onHoverPort?.(port);
+                              if (!onHoverPort && strandId !== undefined) {
+                                onHoverStrand(strandId);
+                              }
                             }}
                             onBlur={() => {
                               setHoveredPortId(null);

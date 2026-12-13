@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { GitFork, Pencil, Plus, Trash2 } from "lucide-react";
+import { suggestNextSpliceBoxName } from "@/lib/naming";
 import { FiberBadge } from "./FiberBadge";
 import { ModalDialog } from "./ModalDialog";
 
@@ -49,6 +50,7 @@ export function SpliceBoxesClient({
   const [editing, setEditing] = useState<BoxRow | null>(null);
   const [siteId, setSiteId] = useState(String(sites[0]?.id ?? ""));
   const [name, setName] = useState("");
+  const [nameEdited, setNameEdited] = useState(false);
   const [notes, setNotes] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -62,10 +64,20 @@ export function SpliceBoxesClient({
     }
   }
 
+  function suggestBoxNameForSite(siteIdStr: string): string {
+    const sid = Number(siteIdStr);
+    const existing = boxes
+      .filter((b) => b.siteId === sid)
+      .map((b) => b.name);
+    return suggestNextSpliceBoxName(existing);
+  }
+
   function openCreate() {
     setEditing(null);
-    setSiteId(String(sites[0]?.id ?? ""));
-    setName("");
+    const initialSiteId = String(sites[0]?.id ?? "");
+    setSiteId(initialSiteId);
+    setName(suggestBoxNameForSite(initialSiteId));
+    setNameEdited(false);
     setNotes("");
     setError(null);
     setModalOpen(true);
@@ -253,7 +265,13 @@ export function SpliceBoxesClient({
               <select
                 id="gsb-site"
                 value={siteId}
-                onChange={(e) => setSiteId(e.target.value)}
+                onChange={(e) => {
+                  const nextSiteId = e.target.value;
+                  setSiteId(nextSiteId);
+                  if (!editing && !nameEdited) {
+                    setName(suggestBoxNameForSite(nextSiteId));
+                  }
+                }}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               >
                 {sites.map((s) => (
@@ -276,7 +294,11 @@ export function SpliceBoxesClient({
               required
               autoFocus
               value={name}
-              onChange={(e) => setName(e.target.value)}
+              onChange={(e) => {
+                setName(e.target.value);
+                setNameEdited(true);
+              }}
+              placeholder="e.g. sb1"
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
             />
           </div>
