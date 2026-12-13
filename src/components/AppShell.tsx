@@ -61,7 +61,7 @@ const NETWORK_NAV_ITEMS = [
 ];
 
 const MANAGEMENT_NAV_ITEMS = [
-  { href: "/device-types", label: "Device Types", icon: Layers },
+  { href: "/device-types", label: "Devices", icon: Layers },
   { href: "/users", label: "Users", icon: Users },
   { href: "/account", label: "My Account", icon: UserCog },
 ];

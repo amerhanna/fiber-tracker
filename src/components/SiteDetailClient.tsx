@@ -195,7 +195,6 @@ export function SiteDetailClient({
   const [editingEqId, setEditingEqId] = useState<number | null>(null);
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>("");
   const [eqName, setEqName] = useState("");
-  const [eqNameManuallyEdited, setEqNameManuallyEdited] = useState(false);
   const [pendingNewType, setPendingNewType] =
     useState<PendingNewDeviceType | null>(null);
   const [eqType, setEqType] =
@@ -302,16 +301,34 @@ export function SiteDetailClient({
     );
   }
 
+  function selectFirstEqForRole(nextType: (typeof equipmentTypes)[number]) {
+    const first = detail.equipmentTemplates.find((t) => t.type === nextType);
+    if (first) {
+      setSelectedTemplateId(String(first.id));
+      setEqModel(first.model ?? "");
+      const nextAddr = first.addressable || nextType === "wireless_radio";
+      setEqAddressable(nextAddr);
+      if (!nextAddr) setEqNetWireless(EMPTY_WIRELESS_CONFIG);
+      setEqPortGroups(portDefsToGroups(first.defaultPorts));
+    } else {
+      setSelectedTemplateId("");
+      setEqModel("");
+      const isWireless = nextType === "wireless_radio";
+      setEqAddressable(isWireless);
+      if (!isWireless) setEqNetWireless(EMPTY_WIRELESS_CONFIG);
+      setEqPortGroups(createDefaultPortGroups());
+    }
+    setEqName(suggestEqNameFor(nextType));
+  }
+
   function handleEqRoleChange(nextType: (typeof equipmentTypes)[number]) {
     setEqType(nextType);
-    setSelectedTemplateId("");
-    if (!editingEqId && !eqNameManuallyEdited) {
-      setEqName(suggestEqNameFor(nextType));
-    }
-    const isWireless = nextType === "wireless_radio";
-    setEqAddressable(isWireless);
-    if (!isWireless) {
-      setEqNetWireless(EMPTY_WIRELESS_CONFIG);
+    if (!editingEqId) {
+      selectFirstEqForRole(nextType);
+    } else {
+      const isWireless = nextType === "wireless_radio";
+      setEqAddressable(isWireless);
+      if (!isWireless) setEqNetWireless(EMPTY_WIRELESS_CONFIG);
     }
   }
 
@@ -319,18 +336,14 @@ export function SiteDetailClient({
     setSelectedTemplateId(tplIdStr);
     const tpl = detail.equipmentTemplates.find((t) => String(t.id) === tplIdStr);
     if (!tpl) {
-      setEqModel("");
-      const isWireless = eqType === "wireless_radio";
-      setEqAddressable(isWireless);
-      if (!isWireless) {
-        setEqNetWireless(EMPTY_WIRELESS_CONFIG);
-      }
+      // Preserve model, addressable, and portGroups from the previously selected Device
+      // so the user can pick the closest Device and then choose "Other" to customize it.
+      setEqName(suggestEqNameFor(eqType));
       return;
     }
-    setEqType(tpl.type as (typeof equipmentTypes)[number]);
-    if (!editingEqId && !eqNameManuallyEdited) {
-      setEqName(suggestEqNameFor(tpl.type as (typeof equipmentTypes)[number]));
-    }
+    const tplType = tpl.type as (typeof equipmentTypes)[number];
+    setEqType(tplType);
+    setEqName(suggestEqNameFor(tplType));
     setEqModel(tpl.model ?? "");
     const nextAddr = tpl.addressable || tpl.type === "wireless_radio";
     setEqAddressable(nextAddr);
@@ -815,7 +828,6 @@ export function SiteDetailClient({
       const wasOther = selectedTemplateId === "";
       setEqModalOpen(false);
       setEqName("");
-      setEqNameManuallyEdited(false);
       setEqModel("");
       setEqAddressable(false);
       setEqNetWireless(EMPTY_WIRELESS_CONFIG);
@@ -1122,16 +1134,11 @@ export function SiteDetailClient({
             onClick={() => {
               setModalError(null);
               setEditingEqId(null);
-              setSelectedTemplateId("");
               const defaultType: (typeof equipmentTypes)[number] = "switch";
               setEqType(defaultType);
-              setEqName(suggestEqNameFor(defaultType));
-              setEqNameManuallyEdited(false);
-              setEqModel("");
-              setEqAddressable(false);
               setEqNetWireless(EMPTY_WIRELESS_CONFIG);
               setEqNotes("");
-              setEqPortGroups(createDefaultPortGroups());
+              selectFirstEqForRole(defaultType);
               setEqModalOpen(true);
             }}
             className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700"
@@ -3213,7 +3220,7 @@ export function SiteDetailClient({
                   htmlFor="eq-template"
                   className="block text-xs font-medium text-slate-700 mb-1"
                 >
-                  Device Type
+                  Device
                 </label>
                 <select
                   id="eq-template"
@@ -3249,7 +3256,6 @@ export function SiteDetailClient({
                 value={eqName}
                 onChange={(e) => {
                   setEqName(e.target.value);
-                  setEqNameManuallyEdited(true);
                 }}
                 placeholder="sw1"
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
@@ -3260,13 +3266,23 @@ export function SiteDetailClient({
                 htmlFor="eq-model"
                 className="block text-xs font-medium text-slate-700 mb-1"
               >
-                Model (optional)
+                Model {!editingEqId && selectedTemplateId !== "" ? "(locked to device)" : "(optional)"}
               </label>
               <input
                 id="eq-model"
                 value={eqModel}
+                readOnly={!editingEqId && selectedTemplateId !== ""}
                 onChange={(e) => setEqModel(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                title={
+                  !editingEqId && selectedTemplateId !== ""
+                    ? "Model is tied to the selected Device"
+                    : undefined
+                }
+                className={`w-full rounded-lg border border-slate-300 px-3 py-2 text-sm ${
+                  !editingEqId && selectedTemplateId !== ""
+                    ? "bg-slate-100 text-slate-500 cursor-not-allowed"
+                    : ""
+                }`}
               />
             </div>
           </div>
@@ -3296,7 +3312,11 @@ export function SiteDetailClient({
           />
 
           {!editingEqId ? (
-            <PortBuilder groups={eqPortGroups} onChange={setEqPortGroups} />
+            <PortBuilder
+              groups={eqPortGroups}
+              onChange={setEqPortGroups}
+              readOnly={selectedTemplateId !== ""}
+            />
           ) : null}
 
           <div className="flex justify-end gap-2">

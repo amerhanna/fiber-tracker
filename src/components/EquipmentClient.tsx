@@ -151,34 +151,51 @@ export function EquipmentClient({
     return suggestNextEquipmentName(eqType, existingNames);
   }
 
+  function selectFirstForRole(
+    nextType: (typeof equipmentTypes)[number],
+    targetSiteIdStr: string
+  ) {
+    const first = templateList.find((t) => t.type === nextType);
+    if (first) {
+      setSelectedTemplateId(String(first.id));
+      setModel(first.model ?? "");
+      const nextAddr = first.addressable || nextType === "wireless_radio";
+      setAddressable(nextAddr);
+      if (!nextAddr) setNetWireless(EMPTY_WIRELESS_CONFIG);
+      setPortGroups(portDefsToGroups(first.defaultPorts));
+    } else {
+      setSelectedTemplateId("");
+      setModel("");
+      const isWireless = nextType === "wireless_radio";
+      setAddressable(isWireless);
+      if (!isWireless) setNetWireless(EMPTY_WIRELESS_CONFIG);
+      setPortGroups(createDefaultPortGroups());
+    }
+    setName(suggestNameFor(nextType, targetSiteIdStr));
+    setNameManuallyEdited(false);
+  }
+
   function openCreate() {
     const defaultSiteId = String(sites[0]?.id ?? "");
     const defaultType: (typeof equipmentTypes)[number] = "switch";
     setEditing(null);
-    setSelectedTemplateId("");
     setSiteId(defaultSiteId);
     setType(defaultType);
-    setName(suggestNameFor(defaultType, defaultSiteId));
-    setNameManuallyEdited(false);
-    setModel("");
-    setAddressable(false);
-    setNetWireless(EMPTY_WIRELESS_CONFIG);
     setNotes("");
-    setPortGroups(createDefaultPortGroups());
+    setNetWireless(EMPTY_WIRELESS_CONFIG);
+    selectFirstForRole(defaultType, defaultSiteId);
     setError(null);
     setModalOpen(true);
   }
 
   function handleRoleChange(nextType: (typeof equipmentTypes)[number]) {
     setType(nextType);
-    setSelectedTemplateId("");
-    if (!editing && !nameManuallyEdited) {
-      setName(suggestNameFor(nextType, siteId));
-    }
-    const isWireless = nextType === "wireless_radio";
-    setAddressable(isWireless);
-    if (!isWireless) {
-      setNetWireless(EMPTY_WIRELESS_CONFIG);
+    if (!editing) {
+      selectFirstForRole(nextType, siteId);
+    } else {
+      const isWireless = nextType === "wireless_radio";
+      setAddressable(isWireless);
+      if (!isWireless) setNetWireless(EMPTY_WIRELESS_CONFIG);
     }
   }
 
@@ -193,18 +210,16 @@ export function EquipmentClient({
     setSelectedTemplateId(tplIdStr);
     const tpl = templateList.find((t) => String(t.id) === tplIdStr);
     if (!tpl) {
-      setModel("");
-      const isWireless = type === "wireless_radio";
-      setAddressable(isWireless);
-      if (!isWireless) {
-        setNetWireless(EMPTY_WIRELESS_CONFIG);
-      }
+      // Preserve model, addressable, and portGroups from the previously selected Device
+      // so the user can pick the closest Device and then choose "Other" to customize it.
+      setName(suggestNameFor(type, siteId));
+      setNameManuallyEdited(false);
       return;
     }
-    setType(tpl.type as (typeof equipmentTypes)[number]);
-    if (!editing && !nameManuallyEdited) {
-      setName(suggestNameFor(tpl.type as (typeof equipmentTypes)[number], siteId));
-    }
+    const tplType = tpl.type as (typeof equipmentTypes)[number];
+    setType(tplType);
+    setName(suggestNameFor(tplType, siteId));
+    setNameManuallyEdited(false);
     setModel(tpl.model ?? "");
     const nextAddr = tpl.addressable || tpl.type === "wireless_radio";
     setAddressable(nextAddr);
@@ -677,7 +692,7 @@ export function EquipmentClient({
                   htmlFor="geq-template"
                   className="block text-xs font-medium text-slate-700 mb-1"
                 >
-                  Device Type
+                  Device
                 </label>
                 <select
                   id="geq-template"
@@ -767,13 +782,23 @@ export function EquipmentClient({
                 htmlFor="geq-model"
                 className="block text-xs font-medium text-slate-700 mb-1"
               >
-                Model (optional)
+                Model {!editing && selectedTemplateId !== "" ? "(locked to device)" : "(optional)"}
               </label>
               <input
                 id="geq-model"
                 value={model}
+                readOnly={!editing && selectedTemplateId !== ""}
                 onChange={(e) => setModel(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                title={
+                  !editing && selectedTemplateId !== ""
+                    ? "Model is tied to the selected Device"
+                    : undefined
+                }
+                className={`w-full rounded-lg border border-slate-300 px-3 py-2 text-sm ${
+                  !editing && selectedTemplateId !== ""
+                    ? "bg-slate-100 text-slate-500 cursor-not-allowed"
+                    : ""
+                }`}
               />
             </div>
           </div>
@@ -804,7 +829,11 @@ export function EquipmentClient({
           />
 
           {!editing ? (
-            <PortBuilder groups={portGroups} onChange={setPortGroups} />
+            <PortBuilder
+              groups={portGroups}
+              onChange={setPortGroups}
+              readOnly={selectedTemplateId !== ""}
+            />
           ) : (
             <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2.5">
               <div className="text-xs font-semibold text-slate-800">

@@ -61,7 +61,7 @@ export async function PATCH(
       .select()
       .from(equipmentTemplates)
       .where(eq(equipmentTemplates.id, id));
-    if (!updated) return jsonError("Device type not found", 404);
+    if (!updated) return jsonError("Device not found", 404);
     return NextResponse.json({ template: updated });
   } catch (err) {
     return handleRouteError(err);

@@ -103,7 +103,7 @@ export function DeviceTypesClient({
     e.preventDefault();
     const defaultPorts = expandPortGroups(portGroups);
     if (defaultPorts.length === 0) {
-      setError("Define at least one default port for this device type.");
+      setError("Define at least one default port for this device.");
       return;
     }
     setSaving(true);
@@ -127,7 +127,7 @@ export function DeviceTypesClient({
       });
       const data = await res.json();
       if (!res.ok) {
-        setError(data.error || "Failed to save device type");
+        setError(data.error || "Failed to save device");
         return;
       }
       setModalOpen(false);
@@ -138,7 +138,7 @@ export function DeviceTypesClient({
   }
 
   async function handleDelete(tpl: EquipmentTemplateRow) {
-    if (!confirm(`Delete device type "${tpl.name}"?`)) return;
+    if (!confirm(`Delete device "${tpl.name}"?`)) return;
     const res = await fetch(`/api/equipment-templates/${tpl.id}`, {
       method: "DELETE",
     });
@@ -150,7 +150,7 @@ export function DeviceTypesClient({
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-            Device Types &amp; Templates
+            Devices &amp; Models
           </h1>
           <p className="mt-1 text-sm text-slate-500">
             Define reusable device models (ONU, TP-Link routers, splitters, switches) with preset ports so adding equipment takes one click.
@@ -161,7 +161,7 @@ export function DeviceTypesClient({
           onClick={openCreate}
           className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700"
         >
-          <Plus className="h-4 w-4" /> New Device Type
+          <Plus className="h-4 w-4" /> New Device
         </button>
       </div>
 
@@ -203,7 +203,7 @@ export function DeviceTypesClient({
                 <button
                   type="button"
                   onClick={() => openEdit(tpl)}
-                  aria-label={`Edit device type ${tpl.name}`}
+                  aria-label={`Edit device ${tpl.name}`}
                   className="rounded p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
                 >
                   <Pencil className="h-4 w-4" />
@@ -211,7 +211,7 @@ export function DeviceTypesClient({
                 <button
                   type="button"
                   onClick={() => handleDelete(tpl)}
-                  aria-label={`Delete device type ${tpl.name}`}
+                  aria-label={`Delete device ${tpl.name}`}
                   className="rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
                 >
                   <Trash2 className="h-4 w-4" />
@@ -242,7 +242,7 @@ export function DeviceTypesClient({
         open={modalOpen}
         onClose={() => setModalOpen(false)}
         title={
-          editing ? `Edit Device Type: ${editing.name}` : "New Device Type"
+          editing ? `Edit Device: ${editing.name}` : "New Device"
         }
         maxWidthClass="max-w-xl"
       >
@@ -257,7 +257,7 @@ export function DeviceTypesClient({
               htmlFor="dt-name"
               className="block text-xs font-medium text-slate-700 mb-1"
             >
-              Device Type Name
+              Device Name
             </label>
             <input
               id="dt-name"
@@ -364,7 +364,7 @@ export function DeviceTypesClient({
                 ? "Saving..."
                 : editing
                 ? "Save Changes"
-                : "Create Device Type"}
+                : "Create Device"}
             </button>
           </div>
         </form>

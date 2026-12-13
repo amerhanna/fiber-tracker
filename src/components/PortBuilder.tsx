@@ -141,9 +141,11 @@ export function expandPortGroups(
 export function PortBuilder({
   groups,
   onChange,
+  readOnly = false,
 }: {
   groups: PortGroupRow[];
   onChange: (next: PortGroupRow[]) => void;
+  readOnly?: boolean;
 }) {
   const expanded = expandPortGroups(groups);
 
@@ -176,8 +178,14 @@ export function PortBuilder({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-xs font-semibold text-slate-800">
           Ports ({expanded.length})
+          {readOnly ? (
+            <span className="ml-1.5 font-normal text-slate-500">
+              (locked to device — choose Other to customize)
+            </span>
+          ) : null}
         </span>
-        <div className="flex flex-wrap gap-1.5">
+        {!readOnly ? (
+          <div className="flex flex-wrap gap-1.5">
           <button
             type="button"
             onClick={() =>
@@ -247,10 +255,12 @@ export function PortBuilder({
           >
             <Plus className="h-3 w-3" /> Fiber Pair (RX/TX)
           </button>
-        </div>
+          </div>
+        ) : null}
       </div>
 
-      <div className="space-y-2">
+      {!readOnly ? (
+        <div className="space-y-2">
         {groups.map((g, idx) => (
           <div
             key={g.id}
@@ -394,7 +404,8 @@ export function PortBuilder({
             ) : null}
           </div>
         ))}
-      </div>
+        </div>
+      ) : null}
 
       {expanded.length > 0 ? (
         <div className="flex flex-wrap gap-2 pt-1">

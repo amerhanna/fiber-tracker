@@ -54,7 +54,7 @@ export function SaveDeviceTypeModal({
       });
       const data = await res.json();
       if (!res.ok) {
-        setError(data.error || "Failed to save device type");
+        setError(data.error || "Failed to save device");
         return;
       }
       await onSaved();
@@ -68,7 +68,7 @@ export function SaveDeviceTypeModal({
     <ModalDialog
       open={Boolean(pending)}
       onClose={onClose}
-      title="Save as Reusable Device Type?"
+      title="Save as Reusable Device?"
       subtitle={
         pending
           ? `Role: ${formatEquipmentType(pending.type)} · ${pending.defaultPorts.length} port(s)`
@@ -83,14 +83,14 @@ export function SaveDeviceTypeModal({
         ) : null}
         <p className="text-xs text-slate-600">
           You added this equipment using <strong>Other (Custom)</strong>. Would you
-          like to save its model, role, and ports as a new Device Type?
+          like to save its model, role, and ports as a new Device?
         </p>
         <div>
           <label
             htmlFor="new-device-type-name"
             className="mb-1 block text-xs font-medium text-slate-700"
           >
-            Device Type Name
+            Device Name
           </label>
           <input
             id="new-device-type-name"
@@ -115,7 +115,7 @@ export function SaveDeviceTypeModal({
             disabled={saving}
             className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
           >
-            {saving ? "Saving..." : "Save Device Type"}
+            {saving ? "Saving..." : "Save Device"}
           </button>
         </div>
       </form>
