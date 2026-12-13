@@ -50,7 +50,7 @@ export const sites = mysqlTable(
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at").defaultNow().onUpdateNow().notNull(),
   },
-  (table) => [uniqueIndex("sites_name_idx").on(table.name)]
+  (table) => [uniqueIndex("sites_cluster_name_idx").on(table.clusterId, table.name)]
 );
 
 export const equipmentTypes = [

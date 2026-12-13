@@ -65,10 +65,15 @@ export async function POST(req: NextRequest) {
       const { projected } = await loadProjectedContext(scenarioId);
       if (
         projected.sites.some(
-          (s) => s.name.toLowerCase() === body.name.toLowerCase()
+          (s) =>
+            s.clusterId === targetClusterId &&
+            s.name.toLowerCase() === body.name.toLowerCase()
         )
       ) {
-        return jsonError("A site with that name already exists.", 409);
+        return jsonError(
+          "A site with that name already exists in this cluster.",
+          409
+        );
       }
 
       const { virtualId } = await insertScenarioChange({

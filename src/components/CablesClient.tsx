@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { ArrowRight, Pencil, Plus, Search, Trash2 } from "lucide-react";
 import { cableCategories } from "@/db/schema";
 import { formatCableCategory } from "@/lib/colors";
+import { suggestCableName } from "@/lib/naming";
 import { FiberBadge } from "./FiberBadge";
 import { ModalDialog } from "./ModalDialog";
 
@@ -61,6 +62,7 @@ export function CablesClient({
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<CableRow | null>(null);
   const [name, setName] = useState("");
+  const [nameEdited, setNameEdited] = useState(false);
   const [category, setCategory] =
     useState<(typeof cableCategories)[number]>("fiber");
   const [siteAId, setSiteAId] = useState(String(sites[0]?.id ?? ""));
@@ -98,16 +100,45 @@ export function CablesClient({
     }
   }
 
+  function computeSuggestedName(
+    cat: (typeof cableCategories)[number],
+    sAIdStr: string,
+    sBIdStr: string
+  ): string {
+    const sA = sites.find((s) => String(s.id) === sAIdStr);
+    if (!sA) return "";
+    const sB = sBIdStr ? sites.find((s) => String(s.id) === sBIdStr) ?? null : null;
+    const clusterSiteIds = new Set(
+      sites.filter((s) => s.clusterId === sA.clusterId).map((s) => s.id)
+    );
+    return suggestCableName({
+      category: cat,
+      siteAId: sA.id,
+      siteAName: sA.name,
+      siteBId: sB ? sB.id : null,
+      siteBName: sB ? sB.name : null,
+      existingNamesAtSiteA: cables
+        .filter((c) => c.siteAId === sA.id)
+        .map((c) => c.name),
+      existingNamesInCluster: cables
+        .filter((c) => clusterSiteIds.has(c.siteAId))
+        .map((c) => c.name),
+    });
+  }
+
   function openCreate() {
     setEditing(null);
-    setName("");
-    setCategory("fiber");
     const first = sites[0];
-    setSiteAId(String(first?.id ?? ""));
+    const initialA = String(first?.id ?? "");
     const sameClusterOther = first
       ? sites.find((s) => s.clusterId === first.clusterId && s.id !== first.id)
       : undefined;
-    setSiteBId(sameClusterOther ? String(sameClusterOther.id) : "");
+    const initialB = sameClusterOther ? String(sameClusterOther.id) : "";
+    setCategory("fiber");
+    setSiteAId(initialA);
+    setSiteBId(initialB);
+    setName(computeSuggestedName("fiber", initialA, initialB));
+    setNameEdited(false);
     setPreset("custom");
     setCustomStrands("red, yellow, blue, green, white");
     setNotes("");
@@ -243,11 +274,16 @@ export function CablesClient({
     const nextSiteA = sites.find((s) => String(s.id) === nextIdStr);
     if (!nextSiteA) return;
     const currentSiteB = sites.find((s) => String(s.id) === siteBId);
+    let nextSiteBId = siteBId;
     if (currentSiteB && currentSiteB.clusterId !== nextSiteA.clusterId) {
       const sameClusterOther = sites.find(
         (s) => s.clusterId === nextSiteA.clusterId && s.id !== nextSiteA.id
       );
-      setSiteBId(sameClusterOther ? String(sameClusterOther.id) : "");
+      nextSiteBId = sameClusterOther ? String(sameClusterOther.id) : "";
+      setSiteBId(nextSiteBId);
+    }
+    if (!editing && !nameEdited) {
+      setName(computeSuggestedName(category, nextIdStr, nextSiteBId));
     }
   }
 
@@ -510,13 +546,20 @@ export function CablesClient({
                 required
                 autoFocus
                 value={name}
-                onChange={(e) => setName(e.target.value)}
+                onChange={(e) => {
+                  setName(e.target.value);
+                  setNameEdited(true);
+                }}
                 placeholder={
-                  category === "ethernet"
-                    ? "Eth-1-2"
+                  category === "pigtail"
+                    ? "pg-1"
                     : category === "fiber_patch"
-                    ? "Patch-1"
-                    : "D or Trunk-4"
+                    ? "fp-1"
+                    : category === "ethernet"
+                    ? "e3b-3o or ep-1"
+                    : category === "other"
+                    ? "c2-3 or c-1"
+                    : "f2-3"
                 }
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
@@ -531,9 +574,13 @@ export function CablesClient({
               <select
                 id="c-cat"
                 value={category}
-                onChange={(e) =>
-                  setCategory(e.target.value as (typeof cableCategories)[number])
-                }
+                onChange={(e) => {
+                  const nextCat = e.target.value as (typeof cableCategories)[number];
+                  setCategory(nextCat);
+                  if (!editing && !nameEdited) {
+                    setName(computeSuggestedName(nextCat, siteAId, siteBId));
+                  }
+                }}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               >
                 {cableCategories.map((c) => (
@@ -577,7 +624,13 @@ export function CablesClient({
                 <select
                   id="c-siteb"
                   value={siteBId}
-                  onChange={(e) => setSiteBId(e.target.value)}
+                  onChange={(e) => {
+                    const nextB = e.target.value;
+                    setSiteBId(nextB);
+                    if (!editing && !nameEdited) {
+                      setName(computeSuggestedName(category, siteAId, nextB));
+                    }
+                  }}
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                 >
                   <option value="">Intra-site</option>

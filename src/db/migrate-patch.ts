@@ -7,7 +7,11 @@ import { guessFiberColorHex } from "../lib/colors";
 import { ensureDefaultTemplates } from "./default-templates";
 
 export async function ensureSiteRow(clusterId: number, name: string, address: string, notes: string, mapX: number, mapY: number) {
-  const [existing] = await db.select().from(sites).where(eq(sites.name, name)).limit(1);
+  const [existing] = await db
+    .select()
+    .from(sites)
+    .where(and(eq(sites.clusterId, clusterId), eq(sites.name, name)))
+    .limit(1);
   if (existing) return existing;
   const [res] = await db.insert(sites).values({ clusterId, name, address, notes, mapX, mapY });
   const [created] = await db.select().from(sites).where(eq(sites.id, res.insertId));
@@ -379,7 +383,23 @@ async function main() {
       );
     }
 
-    // 8. Seed starter device templates if missing
+    // 8. Scope site name uniqueness to (cluster_id, name)
+    const [oldSiteIdx] = await conn.query<mysql.RowDataPacket[]>(
+      "SHOW INDEX FROM `sites` WHERE Key_name = 'sites_name_idx'"
+    );
+    if (oldSiteIdx.length > 0) {
+      await conn.query("ALTER TABLE `sites` DROP INDEX `sites_name_idx`");
+    }
+    const [newSiteIdx] = await conn.query<mysql.RowDataPacket[]>(
+      "SHOW INDEX FROM `sites` WHERE Key_name = 'sites_cluster_name_idx'"
+    );
+    if (newSiteIdx.length === 0) {
+      await conn.query(
+        "ALTER TABLE `sites` ADD UNIQUE INDEX `sites_cluster_name_idx` (`cluster_id`, `name`)"
+      );
+    }
+
+    // 9. Seed starter device templates if missing
     await ensureDefaultTemplates();
 
     console.log("Non-destructive schema migration & template seeding completed.");

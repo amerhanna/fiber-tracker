@@ -17,7 +17,7 @@ import {
   recordScenarioRemoval,
   updatePlannedChangePayload,
 } from "@/lib/scenario-db";
-import { validateCableSameCluster } from "@/lib/topology-rules";
+import { isIntraSiteCable, validateCableSameCluster } from "@/lib/topology-rules";
 
 const nonZeroInt = z.number().int().refine((n) => n !== 0);
 
@@ -122,15 +122,29 @@ export async function PATCH(
       }
 
       if (
-        nextCategory !== "pigtail" &&
-        projected.cables.some(
-          (c) =>
-            c.id !== id &&
-            c.category !== "pigtail" &&
-            c.name.toLowerCase() === nextName.toLowerCase()
-        )
+        !isIntraSiteCable({
+          category: nextCategory,
+          siteAId: nextSiteAId,
+          siteBId: nextSiteBId,
+        })
       ) {
-        return jsonError(`A cable named "${nextName}" already exists.`, 409);
+        const siteClusterById = new Map(
+          projected.sites.map((s) => [s.id, s.clusterId])
+        );
+        if (
+          projected.cables.some(
+            (c) =>
+              c.id !== id &&
+              !isIntraSiteCable(c) &&
+              siteClusterById.get(c.siteAId) === siteA.clusterId &&
+              c.name.toLowerCase() === nextName.toLowerCase()
+          )
+        ) {
+          return jsonError(
+            `An inter-site cable named "${nextName}" already exists in this cluster.`,
+            409
+          );
+        }
       }
 
       const updated = await updatePlannedChangePayload(
@@ -239,19 +253,36 @@ export async function PATCH(
       );
     }
 
-    if (nextCategory !== "pigtail") {
-      const otherCables = await db
-        .select({ id: cables.id, name: cables.name, category: cables.category })
+    if (
+      !isIntraSiteCable({
+        category: nextCategory,
+        siteAId: nextSiteAId,
+        siteBId: nextSiteBId,
+      })
+    ) {
+      const clusterCables = await db
+        .select({
+          id: cables.id,
+          name: cables.name,
+          category: cables.category,
+          siteAId: cables.siteAId,
+          siteBId: cables.siteBId,
+        })
         .from(cables)
-        .where(ne(cables.id, id));
+        .innerJoin(sites, eq(cables.siteAId, sites.id))
+        .where(eq(sites.clusterId, siteA.clusterId));
       if (
-        otherCables.some(
+        clusterCables.some(
           (c) =>
-            c.category !== "pigtail" &&
+            c.id !== id &&
+            !isIntraSiteCable(c) &&
             c.name.toLowerCase() === nextName.toLowerCase()
         )
       ) {
-        return jsonError(`A cable named "${nextName}" already exists.`, 409);
+        return jsonError(
+          `An inter-site cable named "${nextName}" already exists in this cluster.`,
+          409
+        );
       }
     }
 

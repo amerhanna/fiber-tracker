@@ -44,10 +44,16 @@ export function cableTouchesSite(
 }
 
 export function isIntraSiteCable(cable: {
+  category?: string;
   siteAId: number;
   siteBId: number | null;
 }): boolean {
-  return cable.siteBId === null || cable.siteBId === cable.siteAId;
+  return (
+    cable.category === "pigtail" ||
+    cable.category === "fiber_patch" ||
+    cable.siteBId === null ||
+    cable.siteBId === cable.siteAId
+  );
 }
 
 export interface SiteClusterRef {

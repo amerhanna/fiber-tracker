@@ -884,8 +884,8 @@ export function validateScenarioConflicts(
       { id: s.id, name: s.name, clusterId: s.clusterId },
     ])
   );
-  const siteNamesLower = new Set(
-    workingSnapshot.sites.map((s) => s.name.toLowerCase())
+  const siteKeysLower = new Set(
+    workingSnapshot.sites.map((s) => `${s.clusterId}:${s.name.toLowerCase()}`)
   );
 
   for (const ch of changes) {
@@ -899,11 +899,11 @@ export function validateScenarioConflicts(
       });
       continue;
     }
-    if (siteNamesLower.has(p.name.trim().toLowerCase())) {
+    if (siteKeysLower.has(`${p.clusterId}:${p.name.trim().toLowerCase()}`)) {
       conflicts.push({
         changeId: ch.id,
         code: "DUPLICATE_SITE_NAME",
-        message: `A site named "${p.name}" already exists in the network.`,
+        message: `A site named "${p.name}" already exists in this cluster.`,
       });
       continue;
     }
@@ -919,7 +919,7 @@ export function validateScenarioConflicts(
     };
     workingSnapshot.sites.push(row);
     siteMap.set(vid, { id: vid, name: row.name, clusterId: row.clusterId });
-    siteNamesLower.add(row.name.toLowerCase());
+    siteKeysLower.add(`${row.clusterId}:${row.name.toLowerCase()}`);
   }
 
   for (const ch of changes) {
@@ -1027,17 +1027,24 @@ export function validateScenarioConflicts(
       });
       continue;
     }
-    if (p.category !== "pigtail") {
-      const dupGlobal = workingSnapshot.cables.some(
+    if (
+      !isIntraSiteCable({
+        category: p.category,
+        siteAId: p.siteAId,
+        siteBId: p.siteBId ?? null,
+      })
+    ) {
+      const dupInCluster = workingSnapshot.cables.some(
         (c) =>
-          c.category !== "pigtail" &&
+          !isIntraSiteCable(c) &&
+          siteMap.get(c.siteAId)?.clusterId === siteA.clusterId &&
           c.name.toLowerCase() === p.name.trim().toLowerCase()
       );
-      if (dupGlobal) {
+      if (dupInCluster) {
         conflicts.push({
           changeId: ch.id,
           code: "DUPLICATE_CABLE_NAME",
-          message: `A cable named "${p.name}" already exists in Live.`,
+          message: `An inter-site cable named "${p.name}" already exists in this cluster.`,
         });
         continue;
       }

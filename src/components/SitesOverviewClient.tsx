@@ -20,6 +20,7 @@ import {
   Trash2,
   Undo2,
 } from "lucide-react";
+import { suggestNextSiteName } from "@/lib/naming";
 import { ModalDialog } from "./ModalDialog";
 
 interface ClusterSummary {
@@ -159,6 +160,7 @@ export function SitesOverviewClient({
   const [editing, setEditing] = useState<SiteSummary | null>(null);
   const [siteClusterId, setSiteClusterId] = useState<string>("");
   const [name, setName] = useState("");
+  const [nameEdited, setNameEdited] = useState(false);
   const [address, setAddress] = useState("");
   const [notes, setNotes] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -221,12 +223,22 @@ export function SitesOverviewClient({
     }
   }
 
+  function suggestSiteNameForCluster(clusterIdStr: string): string {
+    const cid = Number(clusterIdStr);
+    const existingNames = data.sites
+      .filter((s) => s.clusterId === cid)
+      .map((s) => s.name);
+    return suggestNextSiteName(existingNames);
+  }
+
   function openCreateSite() {
     setEditing(null);
-    setSiteClusterId(
-      String(activeCluster?.id ?? data.clusters[0]?.id ?? "")
+    const initialClusterId = String(
+      activeCluster?.id ?? data.clusters[0]?.id ?? ""
     );
-    setName("");
+    setSiteClusterId(initialClusterId);
+    setName(suggestSiteNameForCluster(initialClusterId));
+    setNameEdited(false);
     setAddress("");
     setNotes("");
     setError(null);
@@ -1237,7 +1249,13 @@ export function SitesOverviewClient({
               id="site-cluster"
               required
               value={siteClusterId}
-              onChange={(e) => setSiteClusterId(e.target.value)}
+              onChange={(e) => {
+                const nextClusterId = e.target.value;
+                setSiteClusterId(nextClusterId);
+                if (!editing && !nameEdited) {
+                  setName(suggestSiteNameForCluster(nextClusterId));
+                }
+              }}
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
             >
               {data.clusters.map((c) => (
@@ -1260,8 +1278,11 @@ export function SitesOverviewClient({
               required
               autoFocus
               value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="e.g. 3-root"
+              onChange={(e) => {
+                setName(e.target.value);
+                setNameEdited(true);
+              }}
+              placeholder="e.g. 1 or 1o"
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
             />
           </div>

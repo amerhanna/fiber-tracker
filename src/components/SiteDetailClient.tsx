@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { cableCategories, equipmentTypes, portTypes } from "@/db/schema";
 import { formatCableCategory, formatEquipmentType, formatPortType, isLightHex } from "@/lib/colors";
+import { suggestCableName } from "@/lib/naming";
 import { FiberBadge } from "./FiberBadge";
 import { ModalDialog } from "./ModalDialog";
 import {
@@ -91,6 +92,7 @@ export function SiteDetailClient({
   const [cableModalOpen, setCableModalOpen] = useState(false);
   const [editingCableId, setEditingCableId] = useState<number | null>(null);
   const [cableName, setCableName] = useState("");
+  const [cableNameEdited, setCableNameEdited] = useState(false);
   const [cableCategory, setCableCategory] =
     useState<(typeof cableCategories)[number]>("fiber");
   const [cableRemoteSiteId, setCableRemoteSiteId] = useState<string>("");
@@ -473,15 +475,15 @@ export function SiteDetailClient({
     let maxIdx = 0;
     for (const c of detail.cables) {
       if (c.category !== "pigtail") continue;
-      const m = /^pigtail-(\d+)$/i.exec(c.name.trim());
+      const m = /^pg-(\d+)$/i.exec(c.name.trim());
       if (m) maxIdx = Math.max(maxIdx, Number(m[1]));
     }
     const nextStart = maxIdx > 0 ? maxIdx + 1 : 1;
-    setPigPrefix("pigtail-");
+    setPigPrefix("pg-");
     setPigStart(String(nextStart));
     setPigCount("4");
     setPigDefaultNotes("");
-    setPigRows(buildGeneratedPigtailRows("pigtail-", nextStart, 4, ""));
+    setPigRows(buildGeneratedPigtailRows("pg-", nextStart, 4, ""));
     setBulkPigtailOpen(true);
   }
 
@@ -852,21 +854,36 @@ export function SiteDetailClient({
           <button
             type="button"
             onClick={() => {
+              const defaultRemoteId = String(
+                detail.allSites.find(
+                  (s) =>
+                    s.id !== detail.site.id &&
+                    s.clusterId === detail.site.clusterId
+                )?.id ?? ""
+              );
+              const remoteSite = defaultRemoteId
+                ? detail.allSites.find((s) => String(s.id) === defaultRemoteId) ?? null
+                : null;
               setModalError(null);
               setEditingCableId(null);
               setCableCategory("fiber");
               setCablePreset("custom");
-              setCableName("");
-              setCableNotes("");
-              setCableRemoteSiteId(
-                String(
-                  detail.allSites.find(
-                    (s) =>
-                      s.id !== detail.site.id &&
-                      s.clusterId === detail.site.clusterId
-                  )?.id ?? ""
-                )
+              setCableName(
+                suggestCableName({
+                  category: "fiber",
+                  siteAId: detail.site.id,
+                  siteAName: detail.site.name,
+                  siteBId: remoteSite ? remoteSite.id : null,
+                  siteBName: remoteSite ? remoteSite.name : null,
+                  existingNamesAtSiteA: detail.cables
+                    .filter((c) => c.siteAId === detail.site.id)
+                    .map((c) => c.name),
+                  existingNamesInCluster: detail.cables.map((c) => c.name),
+                })
               );
+              setCableNameEdited(false);
+              setCableNotes("");
+              setCableRemoteSiteId(defaultRemoteId);
               setCableModalOpen(true);
             }}
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
@@ -2157,8 +2174,21 @@ export function SiteDetailClient({
               required
               autoFocus
               value={cableName}
-              onChange={(e) => setCableName(e.target.value)}
-              placeholder={cableCategory === "pigtail" ? "pigtail-2" : "D"}
+              onChange={(e) => {
+                setCableName(e.target.value);
+                setCableNameEdited(true);
+              }}
+              placeholder={
+                cableCategory === "pigtail"
+                  ? "pg-1"
+                  : cableCategory === "fiber_patch"
+                  ? "fp-1"
+                  : cableCategory === "ethernet"
+                  ? "e3b-3o or ep-1"
+                  : cableCategory === "other"
+                  ? "c2-3 or c-1"
+                  : "f2-3"
+              }
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
             />
           </div>
@@ -2173,11 +2203,28 @@ export function SiteDetailClient({
               <select
                 id="site-cable-cat"
                 value={cableCategory}
-                onChange={(e) =>
-                  setCableCategory(
-                    e.target.value as (typeof cableCategories)[number]
-                  )
-                }
+                onChange={(e) => {
+                  const nextCat = e.target.value as (typeof cableCategories)[number];
+                  setCableCategory(nextCat);
+                  if (!editingCableId && !cableNameEdited) {
+                    const remoteSite = cableRemoteSiteId
+                      ? detail.allSites.find((s) => String(s.id) === cableRemoteSiteId) ?? null
+                      : null;
+                    setCableName(
+                      suggestCableName({
+                        category: nextCat,
+                        siteAId: detail.site.id,
+                        siteAName: detail.site.name,
+                        siteBId: remoteSite ? remoteSite.id : null,
+                        siteBName: remoteSite ? remoteSite.name : null,
+                        existingNamesAtSiteA: detail.cables
+                          .filter((c) => c.siteAId === detail.site.id)
+                          .map((c) => c.name),
+                        existingNamesInCluster: detail.cables.map((c) => c.name),
+                      })
+                    );
+                  }
+                }}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               >
                 {cableCategories.map((c) => (
@@ -2199,7 +2246,28 @@ export function SiteDetailClient({
                 <select
                   id="site-cable-remote"
                   value={cableRemoteSiteId}
-                  onChange={(e) => setCableRemoteSiteId(e.target.value)}
+                  onChange={(e) => {
+                    const nextRemoteId = e.target.value;
+                    setCableRemoteSiteId(nextRemoteId);
+                    if (!editingCableId && !cableNameEdited) {
+                      const remoteSite = nextRemoteId
+                        ? detail.allSites.find((s) => String(s.id) === nextRemoteId) ?? null
+                        : null;
+                      setCableName(
+                        suggestCableName({
+                          category: cableCategory,
+                          siteAId: detail.site.id,
+                          siteAName: detail.site.name,
+                          siteBId: remoteSite ? remoteSite.id : null,
+                          siteBName: remoteSite ? remoteSite.name : null,
+                          existingNamesAtSiteA: detail.cables
+                            .filter((c) => c.siteAId === detail.site.id)
+                            .map((c) => c.name),
+                          existingNamesInCluster: detail.cables.map((c) => c.name),
+                        })
+                      );
+                    }
+                  }}
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                 >
                   <option value="">Intra-site only</option>

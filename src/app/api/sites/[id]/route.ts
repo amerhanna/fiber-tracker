@@ -72,13 +72,20 @@ export async function PATCH(
       const existingPlanned = projected.sites.find((s) => s.id === id);
       if (!existingPlanned) return jsonError("Planned site not found", 404);
 
+      const targetClusterId = body.clusterId ?? existingPlanned.clusterId;
+      const targetName = body.name ?? existingPlanned.name;
       if (
-        body.name !== undefined &&
         projected.sites.some(
-          (s) => s.id !== id && s.name.toLowerCase() === body.name!.toLowerCase()
+          (s) =>
+            s.id !== id &&
+            s.clusterId === targetClusterId &&
+            s.name.toLowerCase() === targetName.toLowerCase()
         )
       ) {
-        return jsonError("A site with that name already exists.", 409);
+        return jsonError(
+          "A site with that name already exists in this cluster.",
+          409
+        );
       }
 
       if (body.clusterId !== undefined && body.clusterId !== existingPlanned.clusterId) {
