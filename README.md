@@ -2,9 +2,9 @@
 
 ISP fiber-optic network topology, splice-box, and equipment port manager. Track clusters, sites, multi-strand cables, fusion splices, device port connections, end-to-end optical/copper trace paths, and planned network expansion scenarios.
 
-> **Doc Version:** 1.3.6
-> **Last Updated:** 2026-12-13 11:50 (+02:00)
-> **Architecture Hash:** `sha256:bf2f89b9f1cfaecd`
+> **Doc Version:** 1.3.7
+> **Last Updated:** 2026-12-13 11:54 (+02:00)
+> **Architecture Hash:** `sha256:ebafa776e8a37e53`
 See [PROJECT_STRUCTURE.md](PROJECT_STRUCTURE.md) for the full architecture map, module boundaries, and extension recipes.
 
 ## Built With
