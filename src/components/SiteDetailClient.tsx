@@ -22,7 +22,7 @@ import {
 } from "lucide-react";
 import { cableCategories, equipmentTypes, portTypes } from "@/db/schema";
 import { formatCableCategory, formatEquipmentType, formatPortType, isLightHex } from "@/lib/colors";
-import { suggestCableName, suggestNextSpliceBoxName } from "@/lib/naming";
+import { suggestCableName, suggestNextEquipmentName, suggestNextSpliceBoxName } from "@/lib/naming";
 import { FiberBadge } from "./FiberBadge";
 import { ModalDialog } from "./ModalDialog";
 import {
@@ -32,8 +32,12 @@ import {
   portDefsToGroups,
   PortGroupRow,
 } from "./PortBuilder";
-import { SiteDetailData, SiteDiagram } from "./SiteDiagram";
 import { PortColorSelect, PortIcon } from "./PortIcon";
+import {
+  PendingNewDeviceType,
+  SaveDeviceTypeModal,
+} from "./SaveDeviceTypeModal";
+import { SiteDetailData, SiteDiagram } from "./SiteDiagram";
 import { TraceModal } from "./TraceModal";
 import {
   EMPTY_WIRELESS_CONFIG,
@@ -191,6 +195,9 @@ export function SiteDetailClient({
   const [editingEqId, setEditingEqId] = useState<number | null>(null);
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>("");
   const [eqName, setEqName] = useState("");
+  const [eqNameManuallyEdited, setEqNameManuallyEdited] = useState(false);
+  const [pendingNewType, setPendingNewType] =
+    useState<PendingNewDeviceType | null>(null);
   const [eqType, setEqType] =
     useState<(typeof equipmentTypes)[number]>("switch");
   const [eqModel, setEqModel] = useState("");
@@ -288,15 +295,42 @@ export function SiteDetailClient({
     });
   }
 
+  function suggestEqNameFor(nextType: (typeof equipmentTypes)[number]) {
+    return suggestNextEquipmentName(
+      nextType,
+      detail.equipment.map((e) => e.name)
+    );
+  }
+
+  function handleEqRoleChange(nextType: (typeof equipmentTypes)[number]) {
+    setEqType(nextType);
+    setSelectedTemplateId("");
+    if (!editingEqId && !eqNameManuallyEdited) {
+      setEqName(suggestEqNameFor(nextType));
+    }
+    const isWireless = nextType === "wireless_radio";
+    setEqAddressable(isWireless);
+    if (!isWireless) {
+      setEqNetWireless(EMPTY_WIRELESS_CONFIG);
+    }
+  }
+
   function applyEqTemplate(tplIdStr: string) {
     setSelectedTemplateId(tplIdStr);
     const tpl = detail.equipmentTemplates.find((t) => String(t.id) === tplIdStr);
     if (!tpl) {
-      setEqAddressable(false);
-      setEqNetWireless(EMPTY_WIRELESS_CONFIG);
+      setEqModel("");
+      const isWireless = eqType === "wireless_radio";
+      setEqAddressable(isWireless);
+      if (!isWireless) {
+        setEqNetWireless(EMPTY_WIRELESS_CONFIG);
+      }
       return;
     }
     setEqType(tpl.type as (typeof equipmentTypes)[number]);
+    if (!editingEqId && !eqNameManuallyEdited) {
+      setEqName(suggestEqNameFor(tpl.type as (typeof equipmentTypes)[number]));
+    }
     setEqModel(tpl.model ?? "");
     const nextAddr = tpl.addressable || tpl.type === "wireless_radio";
     setEqAddressable(nextAddr);
@@ -752,6 +786,7 @@ export function SiteDetailClient({
         return;
       }
 
+      const ports = expandPortGroups(eqPortGroups);
       const payload = {
         siteId: detail.site.id,
         name: eqName,
@@ -760,7 +795,7 @@ export function SiteDetailClient({
         addressable: hasNet,
         ...netPayload,
         notes: eqNotes || null,
-        ports: expandPortGroups(eqPortGroups),
+        ports,
       };
 
       const res = await fetch("/api/equipment", {
@@ -773,14 +808,34 @@ export function SiteDetailClient({
         setModalError(data.error || "Failed to create equipment");
         return;
       }
+      const createdName = eqName.trim();
+      const createdModel = eqModel.trim() || null;
+      const createdType = eqType;
+      const createdNotes = eqNotes.trim() || null;
+      const wasOther = selectedTemplateId === "";
       setEqModalOpen(false);
       setEqName("");
+      setEqNameManuallyEdited(false);
       setEqModel("");
       setEqAddressable(false);
       setEqNetWireless(EMPTY_WIRELESS_CONFIG);
       setEqNotes("");
       setEqPortGroups(createDefaultPortGroups());
       await refresh();
+      if (wasOther && ports.length > 0) {
+        setPendingNewType({
+          suggestedName: createdModel || createdName,
+          type: createdType,
+          model: createdModel,
+          addressable: hasNet,
+          defaultPorts: ports.map((p) => ({
+            name: p.name,
+            portType: p.portType,
+            colorHex: p.colorHex ?? null,
+          })),
+          notes: createdNotes,
+        });
+      }
     } finally {
       setSaving(false);
     }
@@ -1068,8 +1123,10 @@ export function SiteDetailClient({
               setModalError(null);
               setEditingEqId(null);
               setSelectedTemplateId("");
-              setEqName("");
-              setEqType("switch");
+              const defaultType: (typeof equipmentTypes)[number] = "switch";
+              setEqType(defaultType);
+              setEqName(suggestEqNameFor(defaultType));
+              setEqNameManuallyEdited(false);
               setEqModel("");
               setEqAddressable(false);
               setEqNetWireless(EMPTY_WIRELESS_CONFIG);
@@ -2439,6 +2496,12 @@ export function SiteDetailClient({
       {/* Trace Modal */}
       <TraceModal target={traceTarget} onClose={() => setTraceTarget(null)} />
 
+      <SaveDeviceTypeModal
+        pending={pendingNewType}
+        onClose={() => setPendingNewType(null)}
+        onSaved={refresh}
+      />
+
       {/* Add / Edit Cable Modal */}
       <ModalDialog
         open={cableModalOpen}
@@ -3121,41 +3184,56 @@ export function SiteDetailClient({
               {modalError}
             </p>
           ) : null}
-          <WirelessConfigFields
-            idPrefix="eq"
-            showNetwork={eqAddressable || eqType === "wireless_radio"}
-            showWireless={eqType === "wireless_radio"}
-            values={eqNetWireless}
-            onChange={(patch) =>
-              setEqNetWireless((prev) => ({ ...prev, ...patch }))
-            }
-          />
-
-          {!editingEqId ? (
+          <div className="grid grid-cols-2 gap-3">
             <div>
               <label
-                htmlFor="eq-template"
+                htmlFor="eq-type"
                 className="block text-xs font-medium text-slate-700 mb-1"
               >
-                Device Type / Template (optional)
+                Category / Role
               </label>
               <select
-                id="eq-template"
-                value={selectedTemplateId}
-                onChange={(e) => applyEqTemplate(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-sm"
+                id="eq-type"
+                value={eqType}
+                onChange={(e) =>
+                  handleEqRoleChange(e.target.value as (typeof equipmentTypes)[number])
+                }
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               >
-                <option value="">-- Custom ports --</option>
-                {detail.equipmentTemplates.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name} ({formatEquipmentType(t.type)}
-                    {t.model ? ` · ${t.model}` : ""} · {t.defaultPorts.length}{" "}
-                    ports)
+                {equipmentTypes.map((t) => (
+                  <option key={t} value={t}>
+                    {formatEquipmentType(t)}
                   </option>
                 ))}
               </select>
             </div>
-          ) : null}
+            {!editingEqId ? (
+              <div>
+                <label
+                  htmlFor="eq-template"
+                  className="block text-xs font-medium text-slate-700 mb-1"
+                >
+                  Device Type
+                </label>
+                <select
+                  id="eq-template"
+                  value={selectedTemplateId}
+                  onChange={(e) => applyEqTemplate(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-sm"
+                >
+                  {detail.equipmentTemplates
+                    .filter((t) => t.type === eqType)
+                    .map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name}
+                        {t.model ? ` (${t.model})` : ""} · {t.defaultPorts.length}p
+                      </option>
+                    ))}
+                  <option value="">Other (Custom)</option>
+                </select>
+              </div>
+            ) : null}
+          </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label
@@ -3169,35 +3247,14 @@ export function SiteDetailClient({
                 required
                 autoFocus
                 value={eqName}
-                onChange={(e) => setEqName(e.target.value)}
-                placeholder="switch2"
+                onChange={(e) => {
+                  setEqName(e.target.value);
+                  setEqNameManuallyEdited(true);
+                }}
+                placeholder="sw1"
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
             </div>
-            <div>
-              <label
-                htmlFor="eq-type"
-                className="block text-xs font-medium text-slate-700 mb-1"
-              >
-                Type
-              </label>
-              <select
-                id="eq-type"
-                value={eqType}
-                onChange={(e) =>
-                  setEqType(e.target.value as (typeof equipmentTypes)[number])
-                }
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              >
-                {equipmentTypes.map((t) => (
-                  <option key={t} value={t}>
-                    {formatEquipmentType(t)}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-          <div className="grid grid-cols-2 gap-3">
             <div>
               <label
                 htmlFor="eq-model"
@@ -3212,20 +3269,20 @@ export function SiteDetailClient({
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
             </div>
-            <div>
-              <label
-                htmlFor="eq-notes"
-                className="block text-xs font-medium text-slate-700 mb-1"
-              >
-                Notes (optional)
-              </label>
-              <input
-                id="eq-notes"
-                value={eqNotes}
-                onChange={(e) => setEqNotes(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              />
-            </div>
+          </div>
+          <div>
+            <label
+              htmlFor="eq-notes"
+              className="block text-xs font-medium text-slate-700 mb-1"
+            >
+              Notes (optional)
+            </label>
+            <input
+              id="eq-notes"
+              value={eqNotes}
+              onChange={(e) => setEqNotes(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            />
           </div>
 
           <WirelessConfigFields

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   compareSiteNames,
   suggestCableName,
+  suggestNextEquipmentName,
   suggestNextSiteName,
   suggestNextSpliceBoxName,
 } from "../naming";
@@ -156,5 +157,15 @@ describe("suggestCableName", () => {
         existingNamesInCluster: [],
       })
     ).toBe("c-1");
+  });
+});
+
+describe("suggestNextEquipmentName", () => {
+  it("suggests sequential role-based names like sw1, mc1, wr1", () => {
+    expect(suggestNextEquipmentName("switch", [])).toBe("sw1");
+    expect(suggestNextEquipmentName("switch", ["SW1", "sw2"])).toBe("sw3");
+    expect(suggestNextEquipmentName("media_converter", ["mc1"])).toBe("mc2");
+    expect(suggestNextEquipmentName("wireless_radio", [])).toBe("wr1");
+    expect(suggestNextEquipmentName("splitter", ["sp1"])).toBe("sp2");
   });
 });

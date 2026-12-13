@@ -120,3 +120,33 @@ export function suggestCableName(input: SuggestCableNameInput): string {
   }
   return `${base}-${suffix}`;
 }
+
+const EQUIPMENT_PREFIX: Record<string, string> = {
+  switch: "sw",
+  media_converter: "mc",
+  router: "rtr",
+  olt: "olt",
+  ont: "ont",
+  splitter: "sp",
+  patch_panel: "pp",
+  wireless_radio: "wr",
+  consumer_device: "dev",
+  other: "eq",
+};
+
+/**
+ * Suggests the next unused default equipment name at a site for a given role/type
+ * (e.g. "sw1", "mc1", "wr1", "sp1", ...).
+ */
+export function suggestNextEquipmentName(
+  type: string,
+  existingNamesAtSite: string[]
+): string {
+  const prefix = EQUIPMENT_PREFIX[type] ?? "eq";
+  const used = new Set(existingNamesAtSite.map((n) => n.trim().toLowerCase()));
+  let n = 1;
+  while (used.has(`${prefix}${n}`)) {
+    n += 1;
+  }
+  return `${prefix}${n}`;
+}

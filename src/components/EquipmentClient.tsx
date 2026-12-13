@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { Cpu, Pencil, Plus, Radio, Route, Search, Trash2 } from "lucide-react";
 import { equipmentTypes, portTypes } from "@/db/schema";
 import { formatEquipmentType, formatPortType } from "@/lib/colors";
+import { suggestNextEquipmentName } from "@/lib/naming";
 import type { PortConnectionDetail } from "@/lib/topology-db";
 import type { EquipmentTemplateRow } from "./DeviceTypesClient";
 import { ModalDialog } from "./ModalDialog";
@@ -17,6 +18,10 @@ import {
   PortGroupRow,
 } from "./PortBuilder";
 import { PortColorSelect, PortIcon } from "./PortIcon";
+import {
+  PendingNewDeviceType,
+  SaveDeviceTypeModal,
+} from "./SaveDeviceTypeModal";
 import { TraceModal } from "./TraceModal";
 import {
   EMPTY_WIRELESS_CONFIG,
@@ -72,6 +77,9 @@ export function EquipmentClient({
 }) {
   const router = useRouter();
   const [items, setItems] = useState(initialEquipment);
+  const [templateList, setTemplateList] = useState(templates);
+  const [pendingNewType, setPendingNewType] =
+    useState<PendingNewDeviceType | null>(null);
   const [query, setQuery] = useState("");
   const [traceTarget, setTraceTarget] = useState<{
     type: "port";
@@ -84,6 +92,7 @@ export function EquipmentClient({
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>("");
   const [siteId, setSiteId] = useState(String(sites[0]?.id ?? ""));
   const [name, setName] = useState("");
+  const [nameManuallyEdited, setNameManuallyEdited] = useState(false);
   const [type, setType] = useState<(typeof equipmentTypes)[number]>("switch");
   const [model, setModel] = useState("");
   const [addressable, setAddressable] = useState(false);
@@ -122,12 +131,35 @@ export function EquipmentClient({
     }
   }
 
+  async function refreshTemplates() {
+    const res = await fetch("/api/equipment-templates");
+    if (res.ok) {
+      const json = await res.json();
+      setTemplateList(json.templates);
+      router.refresh();
+    }
+  }
+
+  function suggestNameFor(
+    eqType: (typeof equipmentTypes)[number],
+    targetSiteIdStr: string
+  ) {
+    const targetSiteId = Number(targetSiteIdStr);
+    const existingNames = items
+      .filter((e) => e.siteId === targetSiteId)
+      .map((e) => e.name);
+    return suggestNextEquipmentName(eqType, existingNames);
+  }
+
   function openCreate() {
+    const defaultSiteId = String(sites[0]?.id ?? "");
+    const defaultType: (typeof equipmentTypes)[number] = "switch";
     setEditing(null);
     setSelectedTemplateId("");
-    setSiteId(String(sites[0]?.id ?? ""));
-    setName("");
-    setType("switch");
+    setSiteId(defaultSiteId);
+    setType(defaultType);
+    setName(suggestNameFor(defaultType, defaultSiteId));
+    setNameManuallyEdited(false);
     setModel("");
     setAddressable(false);
     setNetWireless(EMPTY_WIRELESS_CONFIG);
@@ -137,15 +169,42 @@ export function EquipmentClient({
     setModalOpen(true);
   }
 
+  function handleRoleChange(nextType: (typeof equipmentTypes)[number]) {
+    setType(nextType);
+    setSelectedTemplateId("");
+    if (!editing && !nameManuallyEdited) {
+      setName(suggestNameFor(nextType, siteId));
+    }
+    const isWireless = nextType === "wireless_radio";
+    setAddressable(isWireless);
+    if (!isWireless) {
+      setNetWireless(EMPTY_WIRELESS_CONFIG);
+    }
+  }
+
+  function handleSiteChange(nextSiteIdStr: string) {
+    setSiteId(nextSiteIdStr);
+    if (!editing && !nameManuallyEdited) {
+      setName(suggestNameFor(type, nextSiteIdStr));
+    }
+  }
+
   function applyTemplate(tplIdStr: string) {
     setSelectedTemplateId(tplIdStr);
-    const tpl = templates.find((t) => String(t.id) === tplIdStr);
+    const tpl = templateList.find((t) => String(t.id) === tplIdStr);
     if (!tpl) {
-      setAddressable(false);
-      setNetWireless(EMPTY_WIRELESS_CONFIG);
+      setModel("");
+      const isWireless = type === "wireless_radio";
+      setAddressable(isWireless);
+      if (!isWireless) {
+        setNetWireless(EMPTY_WIRELESS_CONFIG);
+      }
       return;
     }
     setType(tpl.type as (typeof equipmentTypes)[number]);
+    if (!editing && !nameManuallyEdited) {
+      setName(suggestNameFor(tpl.type as (typeof equipmentTypes)[number], siteId));
+    }
     setModel(tpl.model ?? "");
     const nextAddr = tpl.addressable || tpl.type === "wireless_radio";
     setAddressable(nextAddr);
@@ -249,6 +308,20 @@ export function EquipmentClient({
       }
       setModalOpen(false);
       await refresh();
+      if (selectedTemplateId === "" && ports.length > 0) {
+        setPendingNewType({
+          suggestedName: model.trim() || name.trim(),
+          type,
+          model: model.trim() || null,
+          addressable: hasNet,
+          defaultPorts: ports.map((p) => ({
+            name: p.name,
+            portType: p.portType,
+            colorHex: p.colorHex ?? null,
+          })),
+          notes: notes.trim() || null,
+        });
+      }
     } finally {
       setSaving(false);
     }
@@ -556,6 +629,12 @@ export function EquipmentClient({
 
       <TraceModal target={traceTarget} onClose={() => setTraceTarget(null)} />
 
+      <SaveDeviceTypeModal
+        pending={pendingNewType}
+        onClose={() => setPendingNewType(null)}
+        onSaved={refreshTemplates}
+      />
+
       <ModalDialog
         open={modalOpen}
         onClose={() => setModalOpen(false)}
@@ -568,61 +647,102 @@ export function EquipmentClient({
               {error}
             </p>
           ) : null}
-          <WirelessConfigFields
-            idPrefix="geq"
-            showNetwork={addressable || type === "wireless_radio"}
-            showWireless={type === "wireless_radio"}
-            values={netWireless}
-            onChange={(patch) =>
-              setNetWireless((prev) => ({ ...prev, ...patch }))
-            }
-          />
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label
+                htmlFor="geq-type"
+                className="block text-xs font-medium text-slate-700 mb-1"
+              >
+                Category / Role
+              </label>
+              <select
+                id="geq-type"
+                value={type}
+                onChange={(e) =>
+                  handleRoleChange(e.target.value as (typeof equipmentTypes)[number])
+                }
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              >
+                {equipmentTypes.map((t) => (
+                  <option key={t} value={t}>
+                    {formatEquipmentType(t)}
+                  </option>
+                ))}
+              </select>
+            </div>
+            {!editing ? (
+              <div>
+                <label
+                  htmlFor="geq-template"
+                  className="block text-xs font-medium text-slate-700 mb-1"
+                >
+                  Device Type
+                </label>
+                <select
+                  id="geq-template"
+                  value={selectedTemplateId}
+                  onChange={(e) => applyTemplate(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-sm"
+                >
+                  {templateList
+                    .filter((t) => t.type === type)
+                    .map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name}
+                        {t.model ? ` (${t.model})` : ""} · {t.defaultPorts.length}p
+                      </option>
+                    ))}
+                  <option value="">Other (Custom)</option>
+                </select>
+              </div>
+            ) : (
+              <div>
+                <label
+                  htmlFor="geq-site"
+                  className="block text-xs font-medium text-slate-700 mb-1"
+                >
+                  Site
+                </label>
+                <select
+                  id="geq-site"
+                  value={siteId}
+                  onChange={(e) => handleSiteChange(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                >
+                  {sites.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </div>
 
           {!editing ? (
             <div>
               <label
-                htmlFor="geq-template"
+                htmlFor="geq-site"
                 className="block text-xs font-medium text-slate-700 mb-1"
               >
-                Device Type / Template (optional)
+                Site
               </label>
               <select
-                id="geq-template"
-                value={selectedTemplateId}
-                onChange={(e) => applyTemplate(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-sm"
+                id="geq-site"
+                value={siteId}
+                onChange={(e) => handleSiteChange(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               >
-                <option value="">-- Custom ports --</option>
-                {templates.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name} ({formatEquipmentType(t.type)}
-                    {t.model ? ` · ${t.model}` : ""} · {t.defaultPorts.length}{" "}
-                    ports)
+                {sites.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
                   </option>
                 ))}
               </select>
             </div>
           ) : null}
-          <div>
-            <label
-              htmlFor="geq-site"
-              className="block text-xs font-medium text-slate-700 mb-1"
-            >
-              Site
-            </label>
-            <select
-              id="geq-site"
-              value={siteId}
-              onChange={(e) => setSiteId(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-            >
-              {sites.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                </option>
-              ))}
-            </select>
-          </div>
+
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label
@@ -635,35 +755,13 @@ export function EquipmentClient({
                 id="geq-name"
                 required
                 value={name}
-                onChange={(e) => setName(e.target.value)}
+                onChange={(e) => {
+                  setName(e.target.value);
+                  setNameManuallyEdited(true);
+                }}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
             </div>
-            <div>
-              <label
-                htmlFor="geq-type"
-                className="block text-xs font-medium text-slate-700 mb-1"
-              >
-                Type
-              </label>
-              <select
-                id="geq-type"
-                value={type}
-                onChange={(e) =>
-                  setType(e.target.value as (typeof equipmentTypes)[number])
-                }
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              >
-                {equipmentTypes.map((t) => (
-                  <option key={t} value={t}>
-                    {formatEquipmentType(t)}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
             <div>
               <label
                 htmlFor="geq-model"
@@ -678,20 +776,21 @@ export function EquipmentClient({
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
             </div>
-            <div>
-              <label
-                htmlFor="geq-notes"
-                className="block text-xs font-medium text-slate-700 mb-1"
-              >
-                Notes (optional)
-              </label>
-              <input
-                id="geq-notes"
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              />
-            </div>
+          </div>
+
+          <div>
+            <label
+              htmlFor="geq-notes"
+              className="block text-xs font-medium text-slate-700 mb-1"
+            >
+              Notes (optional)
+            </label>
+            <input
+              id="geq-notes"
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            />
           </div>
 
           <WirelessConfigFields

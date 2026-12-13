@@ -2,9 +2,9 @@
 
 Fiber Tracker is a full-stack ISP fiber-optic network, splice-box, and equipment port management application built with Next.js (App Router), React, TypeScript, Tailwind CSS, and Drizzle ORM backed by MySQL. It models clusters, sites, multi-strand cables, fusion splices, equipment ports, and end-to-end optical/copper trace paths behind cookie-based operator authentication.
 
-> **Doc Version:** 1.4.0
-> **Last Updated:** 2026-12-13 21:33 (+02:00)
-> **Architecture Hash:** `sha256:de5e4da97948477e`
+> **Doc Version:** 1.4.2
+> **Last Updated:** 2026-12-13 22:15 (+02:00)
+> **Architecture Hash:** `sha256:c174baf677bd5d26`
 ## Documentation Versioning
 
 This document carries a content-based fingerprint so staleness can be verified without relying on commit hashes.
@@ -32,7 +32,7 @@ This document carries a content-based fingerprint so staleness can be verified w
 
 - [**`src/`**](src): Application source code, organized into Next.js routes, UI components, database layer, and domain logic.
   - [**`src/app/`**](src/app): Next.js App Router entry points, global styles ([globals.css](src/app/globals.css)), [login/](src/app/login/page.tsx), authenticated [**`(dashboard)/`**](src/app/(dashboard)) pages, and REST [**`api/`**](src/app/api) route handlers.
-  - [**`src/components/`**](src/components): Client UI components (`*Client.tsx` page controllers), shared shell ([AppShell.tsx](src/components/AppShell.tsx) with Network/Management navigation groups, global cluster & scenario selectors, and planning banner), expansion planner ([ScenariosClient.tsx](src/components/ScenariosClient.tsx)), topology visualizations ([SiteDiagram.tsx](src/components/SiteDiagram.tsx), [TraceModal.tsx](src/components/TraceModal.tsx)), and primitives ([ModalDialog.tsx](src/components/ModalDialog.tsx), [FiberBadge.tsx](src/components/FiberBadge.tsx), [PortIcon.tsx](src/components/PortIcon.tsx), [PortBuilder.tsx](src/components/PortBuilder.tsx), [WirelessConfigFields.tsx](src/components/WirelessConfigFields.tsx)).
+  - [**`src/components/`**](src/components): Client UI components (`*Client.tsx` page controllers), shared shell ([AppShell.tsx](src/components/AppShell.tsx) with Network/Management navigation groups, global cluster & scenario selectors, and planning banner), expansion planner ([ScenariosClient.tsx](src/components/ScenariosClient.tsx)), topology visualizations ([SiteDiagram.tsx](src/components/SiteDiagram.tsx), [TraceModal.tsx](src/components/TraceModal.tsx)), and primitives ([ModalDialog.tsx](src/components/ModalDialog.tsx), [FiberBadge.tsx](src/components/FiberBadge.tsx), [PortIcon.tsx](src/components/PortIcon.tsx), [PortBuilder.tsx](src/components/PortBuilder.tsx), [WirelessConfigFields.tsx](src/components/WirelessConfigFields.tsx), [SaveDeviceTypeModal.tsx](src/components/SaveDeviceTypeModal.tsx)).
   - [**`src/db/`**](src/db): MySQL pool & Drizzle instance ([index.ts](src/db/index.ts)), relational schema ([schema.ts](src/db/schema.ts)), database creation ([setup.ts](src/db/setup.ts)), starter seed ([seed.ts](src/db/seed.ts)), default device templates ([default-templates.ts](src/db/default-templates.ts)), and non-destructive upgrade & test-cluster seed script ([migrate-patch.ts](src/db/migrate-patch.ts)).
   - [**`src/lib/`**](src/lib): Pure domain rules & graph tracer ([topology-rules.ts](src/lib/topology-rules.ts)), pure expansion scenario projection & conflict rules ([scenario-rules.ts](src/lib/scenario-rules.ts)), user permission rules ([user-rules.ts](src/lib/user-rules.ts)), standardized site/cable naming helpers ([naming.ts](src/lib/naming.ts)), DB loaders & cascading deletes ([topology-db.ts](src/lib/topology-db.ts), [scenario-db.ts](src/lib/scenario-db.ts)), active cluster & scenario cookie/query helpers ([active-cluster.ts](src/lib/active-cluster.ts), [active-scenario.ts](src/lib/active-scenario.ts)), auth helpers ([auth.ts](src/lib/auth.ts)), API response helpers ([api-helpers.ts](src/lib/api-helpers.ts)), TIA-598 color/label helpers ([colors.ts](src/lib/colors.ts)), and unit tests ([`__tests__/`](src/lib/__tests__/topology-rules.test.ts)).
 - [**`public/`**](public): Static SVG assets served from `/`.
